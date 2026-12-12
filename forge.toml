@@ -1,0 +1,45 @@
+# forge configuration for space-conquest. Check it with `forge config check`.
+
+[project]
+name = "space-conquest"
+bead_prefix = "scon"
+base = "main"
+human = "rbastian"
+gate = "uv run ruff check && uv run pytest -q"
+# Short facts every session should know: paths, stack, services, review traps.
+facts = """
+"""
+
+[agents]
+coder = "Ralph"
+reviewer = "Alice"
+
+[ship]
+mode = "local"
+
+[slots]
+coder = 2
+
+# Routing by difficulty. Uncomment to change a default.
+# [routing.trivial.coder]
+# engine = "claude-local"
+# [routing.standard.coder]
+# engine = "claude"
+# model = "claude-sonnet-5-5"
+# effort = "medium"
+# [routing.hard.reviewer]
+# engine = "codex"
+# effort = "high"
+# mode = "full"
+
+# What to do at a usage limit: "wait" for the reset, or "fallback".
+# [rate_limits]
+# on_limit = "fallback"
+# [[rate_limits.fallback.coder]]
+# engine = "codex"
+
+# The local model (Claude Code on the PC's Ollama, through the tunnel).
+# [local]
+# base_url = "http://127.0.0.1:11436"
+# model = "qwen3.8:27b"
+# connect_command = ""
