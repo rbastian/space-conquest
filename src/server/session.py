@@ -58,8 +58,9 @@ class GameSession:
         """Return the seat matching `token`, or None if invalid/missing."""
         if not token:
             return None
+        token_bytes = token.encode("utf-8")
         for seat in self.seats.values():
-            if secrets.compare_digest(seat.token, token):
+            if secrets.compare_digest(seat.token.encode("utf-8"), token_bytes):
                 return seat
         return None
 
