@@ -922,26 +922,21 @@ class DisplayManager:
         """
         print(f"\n--- Star {star.id}: {star.name} ---")
 
-        # Show RU if known
-        if star.id in player.known_ru and player.known_ru[star.id] is not None:
-            print(f"Resource Units: {player.known_ru[star.id]}")
-        else:
+        if star.id not in player.visited_stars:
             print("Resource Units: Unknown")
-
-        # Show control
-        control = player.known_control.get(star.id, "unknown")
-        if control == "me":
-            print("Control: You")
-            ships = star.stationed_ships.get(player.id, 0)
-            print(f"Stationed Ships: {ships}")
-        elif control == "opp":
-            print("Control: Opponent")
-        elif control == "npc":
-            print("Control: NPC")
-        elif control == "none":
-            print("Control: Unowned")
-        else:
             print("Control: Unknown")
+        else:
+            print(f"Resource Units: {star.base_ru}")
+            if star.owner == player.id:
+                print("Control: You")
+                ships = star.stationed_ships.get(player.id, 0)
+                print(f"Stationed Ships: {ships}")
+            elif star.owner is not None:
+                print("Control: Opponent")
+            elif star.npc_ships > 0:
+                print("Control: NPC")
+            else:
+                print("Control: Unowned")
 
         # Show coordinates
         print(f"Location: ({star.x}, {star.y})")
@@ -1102,7 +1097,7 @@ class DisplayManager:
     def display_combat_results(
         self,
         combat_events: list[CombatEvent],
-        game: Game = None,
+        game: Game | None = None,
         player_id: str | None = None,
     ) -> None:
         """Display combat results from the turn.
@@ -1144,7 +1139,7 @@ class DisplayManager:
                     self._display_pvp_combat(event, game)
         print()
 
-    def _display_npc_combat(self, event: CombatEvent, game: Game = None) -> None:
+    def _display_npc_combat(self, event: CombatEvent, game: Game | None = None) -> None:
         """Display NPC combat result.
 
         Args:
@@ -1179,7 +1174,7 @@ class DisplayManager:
                 f"-> Mutual destruction (tie)"
             )
 
-    def _display_pvp_combat(self, event: CombatEvent, game: Game = None) -> None:
+    def _display_pvp_combat(self, event: CombatEvent, game: Game | None = None) -> None:
         """Display PvP combat result.
 
         Args:
@@ -1216,7 +1211,9 @@ class DisplayManager:
             f"-> {winner_name} wins with {survivors} ships remaining ({casualties} casualties)"
         )
 
-    def display_hyperspace_losses(self, losses: list[HyperspaceLoss], game: Game = None) -> None:
+    def display_hyperspace_losses(
+        self, losses: list[HyperspaceLoss], game: Game | None = None
+    ) -> None:
         """Display hyperspace losses from the turn.
 
         Args:

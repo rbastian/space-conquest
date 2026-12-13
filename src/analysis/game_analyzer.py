@@ -6,6 +6,15 @@ detailed reports with actionable insights for improving LLM gameplay performance
 
 import json
 from pathlib import Path
+from typing import TypedDict
+
+
+class _GameAnalysisSummary(TypedDict):
+    game_id: str
+    file: str
+    overall_score: float
+    grade: str
+    dimension_scores: dict[str, float]
 
 
 class GameAnalyzer:
@@ -247,6 +256,7 @@ class GameAnalyzer:
         score = 0.0
 
         if opponent_discovered:
+            assert discovery_turn is not None
             # Earlier discovery is better
             if discovery_turn <= 5:
                 score = 100.0
@@ -886,7 +896,7 @@ def analyze_multiple_games(log_dir: str = "logs") -> dict:
         }
 
     # Analyze each game
-    game_analyses = []
+    game_analyses: list[_GameAnalysisSummary] = []
     for log_file in log_files:
         try:
             analyzer = GameAnalyzer(str(log_file))

@@ -82,6 +82,7 @@ def _serialize_game(game: Game) -> dict[str, Any]:
     Returns:
         Dictionary representation of game state
     """
+    assert game.rng is not None
     return {
         "seed": game.seed,
         "turn": game.turn,
