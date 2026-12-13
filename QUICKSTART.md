@@ -40,11 +40,6 @@ python game.py --mode lvl
 python game.py --help
 ```
 
-### Run Demo
-```bash
-python demo.py
-```
-
 ## How to Play
 
 1. The game starts with Player 1's turn
@@ -75,9 +70,9 @@ python demo.py
 ## Game Rules
 
 - **Production:** Each controlled star produces ships equal to its RU value per turn
-- **Movement:** Ships travel through hyperspace; distance = Manhattan distance
+- **Movement** uses Chebyshev distance, the larger of the horizontal and vertical separations. Fleets travel one parsec per turn.
 - **Combat:** Higher ship count wins; winner loses ceil(loser/2) ships
-- **Hyperspace Loss:** 2% chance per fleet per turn (d50 roll of 1)
+- **Hyperspace loss** can destroy the entire fleet. The risk on a one-turn trip is 2%. For longer trips the cumulative risk follows n log n scaling (0.02 × n × log₂(n), where n is the trip length in turns), capped at 99%.
 - **Rebellions:** Under-garrisoned conquered stars (ships < RU) have 50% rebellion chance
 
 ## Running Tests
@@ -98,7 +93,6 @@ pytest tests/test_command_parser.py -v
 ```
 /space-conquest
   ├── game.py                  # Main entry point
-  ├── demo.py                  # Demo script
   ├── src/
   │   ├── models/             # Data models (Star, Fleet, Player, Game)
   │   ├── engine/             # Game logic (turn execution, combat, etc.)
