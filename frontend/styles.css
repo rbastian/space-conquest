@@ -1450,3 +1450,67 @@ tbody tr:active {
 .config-footer .action-btn {
     flex: 1;
 }
+
+/* Two-Seat Invite Banner & Seat Badge */
+
+.seat-badge {
+    padding: 4px 10px;
+    border: 1px solid var(--color-panel-border);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+
+.seat-badge.p1 {
+    color: var(--color-player1);
+    border-color: var(--color-player1);
+}
+
+.seat-badge.p2 {
+    color: var(--color-player2);
+    border-color: var(--color-player2);
+}
+
+.seat-badge.hidden,
+.invite-banner.hidden {
+    display: none;
+}
+
+.invite-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-md);
+    padding: var(--gap-sm) var(--gap-md);
+    background: var(--color-panel-bg);
+    border: 2px solid var(--color-primary);
+    box-shadow: 0 0 15px rgba(255, 176, 0, 0.2);
+}
+
+.invite-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--color-primary-bright);
+    white-space: nowrap;
+}
+
+.invite-input {
+    flex: 1;
+    padding: 6px 10px;
+    background: var(--color-background);
+    border: 1px solid var(--color-panel-border);
+    color: var(--color-text);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    text-transform: none;
+}
+
+.invite-copy-btn {
+    padding: 6px 14px;
+    white-space: nowrap;
+}
+
+.action-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+}
