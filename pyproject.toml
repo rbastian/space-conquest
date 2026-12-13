@@ -42,6 +42,9 @@ ignore = ["E501"]  # Allow long lines in prompt strings for LLM readability
 python-version = "3.10"
 extra-paths = ["."]
 
+[tool.ty.src]
+exclude = [".loop"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

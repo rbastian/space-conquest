@@ -4,14 +4,26 @@ Tests comprehensive analysis of strategic gameplay metrics from JSONL logs.
 """
 
 import json
+from copy import deepcopy
 from pathlib import Path
+from typing import TypedDict
 
 import pytest
 
 from src.analysis.game_analyzer import GameAnalyzer, analyze_multiple_games
 
-# Sample metrics data for testing
-SAMPLE_METRICS_EARLY_GAME = {
+
+class SampleMetrics(TypedDict):
+    turn: int
+    spatial_awareness: dict[str, object]
+    expansion: dict[str, object]
+    resources: dict[str, object]
+    fleets: dict[str, object]
+    garrison: dict[str, object]
+    territory: dict[str, object]
+
+
+SAMPLE_METRICS_EARLY_GAME: SampleMetrics = {
     "turn": 5,
     "spatial_awareness": {
         "llm_home_coords": (2, 3),
@@ -57,7 +69,7 @@ SAMPLE_METRICS_EARLY_GAME = {
     },
 }
 
-SAMPLE_METRICS_MID_GAME = {
+SAMPLE_METRICS_MID_GAME: SampleMetrics = {
     "turn": 20,
     "spatial_awareness": {
         "llm_home_coords": (2, 3),
@@ -103,7 +115,7 @@ SAMPLE_METRICS_MID_GAME = {
     },
 }
 
-SAMPLE_METRICS_LATE_GAME = {
+SAMPLE_METRICS_LATE_GAME: SampleMetrics = {
     "turn": 50,
     "spatial_awareness": {
         "llm_home_coords": (2, 3),
@@ -150,7 +162,7 @@ SAMPLE_METRICS_LATE_GAME = {
 }
 
 
-def create_test_log_file(metrics_list: list[dict], temp_dir: Path) -> Path:
+def create_test_log_file(metrics_list: list[SampleMetrics], temp_dir: Path) -> Path:
     """Create a temporary JSONL log file with sample metrics.
 
     Args:
@@ -555,7 +567,7 @@ class TestEdgeCases:
 
     def test_infinite_production_ratio(self, tmp_path):
         """Test handling infinite production ratio (opponent has 0)."""
-        metrics = SAMPLE_METRICS_EARLY_GAME.copy()
+        metrics = deepcopy(SAMPLE_METRICS_EARLY_GAME)
         metrics["resources"]["opponent_production_ru"] = 0
         metrics["resources"]["production_ratio"] = float("inf")
 
@@ -570,7 +582,7 @@ class TestEdgeCases:
 
     def test_no_fleets_in_flight(self, tmp_path):
         """Test handling game state with no fleets."""
-        metrics = SAMPLE_METRICS_EARLY_GAME.copy()
+        metrics = deepcopy(SAMPLE_METRICS_EARLY_GAME)
         metrics["fleets"]["num_fleets_in_flight"] = 0
         metrics["fleets"]["avg_offensive_fleet_size"] = 0.0
         metrics["fleets"]["fleet_size_distribution"] = {
@@ -592,7 +604,7 @@ class TestEdgeCases:
 
     def test_never_discovered_opponent(self, tmp_path):
         """Test game where opponent is never discovered."""
-        metrics = SAMPLE_METRICS_LATE_GAME.copy()
+        metrics = deepcopy(SAMPLE_METRICS_LATE_GAME)
         metrics["spatial_awareness"]["opponent_home_discovered"] = False
 
         log_file = create_test_log_file([metrics], tmp_path)

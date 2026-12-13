@@ -131,6 +131,7 @@ def test_save_preserves_player_fog_of_war():
 def test_save_preserves_rng_state():
     """Test that RNG state is preserved for determinism."""
     game = generate_map(seed=999)
+    assert game.rng is not None
 
     # Generate some random numbers to advance RNG state
     game.rng.randint(1, 100)
@@ -141,6 +142,7 @@ def test_save_preserves_rng_state():
         filepath = Path(tmpdir) / "test_rng.json"
         save_game(game, str(filepath))
         loaded_game = load_game(str(filepath))
+        assert loaded_game.rng is not None
 
         # Generate same random numbers from both RNGs
         orig_nums = [game.rng.randint(1, 100) for _ in range(10)]

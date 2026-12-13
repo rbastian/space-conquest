@@ -79,6 +79,7 @@ def test_ac1_ac2_spec_does_not_promise_stars_near_home(promise):
 
 def test_ac1_ac2_risk_docstring_examples_match_the_formula():
     docstring = inspect.getdoc(calculate_hyperspace_cumulative_risk)
+    assert docstring is not None
     examples = RISK_EXAMPLE.findall(docstring)
 
     assert "4" in [turns for turns, _ in examples]

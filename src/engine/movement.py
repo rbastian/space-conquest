@@ -106,6 +106,7 @@ def process_fleet_movement(game: Game) -> tuple[Game, list[HyperspaceLoss], list
         per_turn_risk = calculate_hyperspace_per_turn_risk(total_distance)
 
         # Roll against per-turn probability
+        assert game.rng is not None
         roll = game.rng.random()  # Random float [0, 1)
         if roll < per_turn_risk:
             # Fleet is destroyed - record the loss

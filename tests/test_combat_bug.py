@@ -1,7 +1,5 @@
 """Test case to reproduce the bug where p1 fleet doesn't participate in NPC combat."""
 
-import random
-
 from src.engine.combat import process_combat
 from src.engine.movement import process_fleet_movement
 from src.models.fleet import Fleet
@@ -36,7 +34,6 @@ def test_simultaneous_arrival_at_npc_star_both_fleets_participate():
     game = Game(
         turn=11,
         seed=42,
-        rng=random.Random(42),
         stars=[],
         fleets=[],
         players={},

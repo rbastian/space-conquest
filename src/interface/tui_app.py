@@ -660,10 +660,6 @@ class SpaceConquestTUI(App):
         if self.terminal_panel:
             self._show_help_inline(self.terminal_panel)
 
-    def action_quit(self) -> None:
-        """Quit the application."""
-        self.exit()
-
     def get_orders(self) -> list[Order]:
         """Get queued orders and clear the queue.
 
