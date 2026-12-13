@@ -12,9 +12,6 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 3. Install dependencies:
 ```bash
 pip install pytest pytest-cov
-
-# For LLM opponent (optional)
-pip install boto3
 ```
 
 ## Running the Game
@@ -22,17 +19,6 @@ pip install boto3
 ### Start a New Game (Human vs Human)
 ```bash
 python game.py
-```
-
-### Play Against AI (Human vs LLM)
-```bash
-python game.py --mode hvl
-```
-**Note:** Requires AWS credentials and Bedrock access. See [docs/QUICKSTART_LLM.md](docs/QUICKSTART_LLM.md) for setup.
-
-### Watch AI vs AI
-```bash
-python game.py --mode lvl
 ```
 
 ### View All Options
@@ -152,5 +138,3 @@ pip install pytest pytest-cov
 - Check `specs/space_conquest_spec.md` for full game rules
 - Check `specs/technical_architecture.md` for implementation details
 - See `IMPLEMENTATION_SUMMARY.md` for recent changes
-- See `docs/QUICKSTART_LLM.md` for LLM opponent setup
-- See `docs/LLM_AGENT_SETUP.md` for detailed AWS configuration
