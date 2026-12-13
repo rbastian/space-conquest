@@ -19,17 +19,20 @@ class GameController {
         // API configuration
         this.apiBase = window.location.origin + '/api';
         this.gameId = null;
+        this.token = null;
         this.websocket = null;
+        this.lastResolvedTurn = 1;
 
         // Parse URL parameters for debug mode
         const urlParams = new URLSearchParams(window.location.search);
-        this.debugMode = urlParams.get('fog') === 'false';
+        this.debugMode = urlParams.get('fog') === 'false' || urlParams.get('debug') === 'true';
 
         // Game state (will be populated from backend)
         this.gameState = {
             turn: 1,
-            phase: 'ORDERS',
+            phase: 'AWAITING_ORDERS',
             currentPlayer: 'p1',
+            submitted: false,
             stars: [],
             fleets: [],
             orders: [],
@@ -40,7 +43,6 @@ class GameController {
         this.eventIndicators = [];
 
         // Config modal state
-        this.selectedProvider = 'bedrock';
         this.configHandlersInitialized = false;
 
         // Initialize
@@ -94,6 +96,14 @@ class GameController {
             document.getElementById('eventLog').classList.add('hidden');
         });
 
+        // Invite banner
+        document.getElementById('copyInviteBtn').addEventListener('click', () => {
+            this.copyInviteUrl();
+        });
+        document.getElementById('dismissInviteBtn').addEventListener('click', () => {
+            document.getElementById('inviteBanner').classList.add('hidden');
+        });
+
         // Table row clicks
         document.addEventListener('click', (e) => {
             const row = e.target.closest('tbody tr');
@@ -108,19 +118,22 @@ class GameController {
     // ============================================
 
     async promptGameCreation() {
-        this.addTerminalLine('>> INITIALIZING GAME CREATION INTERFACE', 'system');
+        this.addTerminalLine('>> INITIALIZING GAME INTERFACE', 'system');
 
-        // Check if game ID is in URL
+        // Check if game and token are in URL
         const urlParams = new URLSearchParams(window.location.search);
-        const gameIdFromUrl = urlParams.get('gameId');
+        const gameIdFromUrl = urlParams.get('game');
+        const tokenFromUrl = urlParams.get('token');
 
-        if (gameIdFromUrl) {
-            this.addTerminalLine(`>> LOADING EXISTING GAME: ${gameIdFromUrl}`, 'system');
+        if (gameIdFromUrl && tokenFromUrl) {
+            this.hideConfigModal();
+            this.addTerminalLine(`>> JOINING GAME: ${gameIdFromUrl}`, 'system');
             this.gameId = gameIdFromUrl;
+            this.token = tokenFromUrl;
             await this.loadGameState();
             this.connectWebSocket();
         } else {
-            // Show configuration modal for new games
+            // Show configuration modal for creating a new two-player game
             this.showConfigModal();
         }
     }
@@ -142,38 +155,6 @@ class GameController {
     }
 
     initConfigModalHandlers() {
-        // Provider selection
-        const providerCards = document.querySelectorAll('.provider-card');
-
-        providerCards.forEach(card => {
-            card.addEventListener('click', () => {
-                providerCards.forEach(c => c.classList.remove('active'));
-                card.classList.add('active');
-                this.selectedProvider = card.dataset.provider;
-                this.updateModelOptions(this.selectedProvider);
-            });
-        });
-
-        // Model selection - show/hide reasoning section for Nova models
-        const modelSelect = document.getElementById('modelSelect');
-        const reasoningSection = document.getElementById('reasoningSection');
-        modelSelect.addEventListener('change', () => {
-            const selectedModel = modelSelect.value.toLowerCase();
-            if (selectedModel.includes('nova')) {
-                reasoningSection.classList.remove('hidden');
-            } else {
-                reasoningSection.classList.add('hidden');
-            }
-        });
-
-        // Advanced toggle
-        const advancedToggle = document.getElementById('advancedToggle');
-        const advancedContent = document.getElementById('advancedContent');
-        advancedToggle.addEventListener('click', () => {
-            advancedToggle.classList.toggle('active');
-            advancedContent.classList.toggle('hidden');
-        });
-
         // Cancel button
         document.getElementById('cancelConfigBtn').addEventListener('click', () => {
             this.hideConfigModal();
@@ -182,100 +163,61 @@ class GameController {
 
         // Start game button
         document.getElementById('startGameBtn').addEventListener('click', async () => {
-            const modelSelect = document.getElementById('modelSelect');
             const seedInput = document.getElementById('seedInput');
-            const reasoningSelect = document.getElementById('reasoningSelect');
-            const playerSide = document.querySelector('input[name="playerSide"]:checked').value;
-
             const config = {
-                humanPlayer: playerSide,
-                aiProvider: this.selectedProvider,
-                aiModel: modelSelect.value || null,
-                reasoningEffort: reasoningSelect.value || null,
-                seed: seedInput.value ? parseInt(seedInput.value) : null
+                seed: seedInput.value ? parseInt(seedInput.value, 10) : null
             };
 
             this.hideConfigModal();
-            this.addTerminalLine('>> MISSION PARAMETERS CONFIRMED', 'success');
-            this.addTerminalLine(`>> AI PROVIDER: ${this.selectedProvider.toUpperCase()}`, 'system');
-            if (config.aiModel) {
-                this.addTerminalLine(`>> MODEL: ${config.aiModel}`, 'system');
-            }
-            if (config.reasoningEffort) {
-                this.addTerminalLine(`>> REASONING LEVEL: ${config.reasoningEffort.toUpperCase()}`, 'system');
-            }
-            this.addTerminalLine('>> INITIALIZING GAME SESSION...', 'system');
+            this.addTerminalLine('>> INITIALIZING TWO-PLAYER MATCH...', 'system');
 
             await this.createNewGame(config);
         });
-
-        // Initialize with default provider
-        this.updateModelOptions(this.selectedProvider);
     }
 
-    updateModelOptions(provider) {
-        const modelSelect = document.getElementById('modelSelect');
-        const modelNote = document.getElementById('modelNote');
-
-        // Clear existing options
-        modelSelect.innerHTML = '<option value="">DEFAULT (RECOMMENDED)</option>';
-
-        // Add provider-specific model options (from langchain_client.py PROVIDER_MODELS)
-        const modelOptions = {
-            bedrock: [
-                'us.anthropic.claude-3-5-haiku-20241022-v1:0',
-                'global.anthropic.claude-haiku-4-5-20251001-v1:0',
-                'us.anthropic.claude-3-5-sonnet-20241022-v2:0',
-                'global.anthropic.claude-sonnet-4-5-20250929-v1:0',
-                'us.anthropic.claude-3-opus-20240229-v1:0',
-                'global.amazon.nova-2-lite-v1:0'
-            ],
-            anthropic: [
-                'claude-3-5-sonnet-20241022',
-                'claude-3-5-haiku-20241022',
-                'claude-3-opus-20240229'
-            ],
-            openai: [
-                'gpt-4o',
-                'gpt-4o-mini',
-                'gpt-4-turbo',
-                'gpt-3.5-turbo'
-            ],
-            ollama: [
-                'llama3',
-                'llama3.1',
-                'mistral',
-                'mixtral',
-                'gemma',
-                'phi'
-            ]
-        };
-
-        if (modelOptions[provider]) {
-            modelOptions[provider].forEach(model => {
-                const option = document.createElement('option');
-                option.value = model;
-                option.textContent = model.toUpperCase();
-                modelSelect.appendChild(option);
-            });
+    showInviteBanner(joinUrl) {
+        const banner = document.getElementById('inviteBanner');
+        const input = document.getElementById('inviteUrlInput');
+        if (banner && input) {
+            input.value = joinUrl;
+            banner.classList.remove('hidden');
         }
-
-        // Update note text with default model info
-        const defaults = {
-            bedrock: 'Default: Haiku (fast, cost-effective)',
-            anthropic: 'Default: Sonnet (balanced performance)',
-            openai: 'Default: GPT-4o-mini (fast)',
-            ollama: 'Default: Llama3 (local)'
-        };
-        modelNote.textContent = defaults[provider] || 'Provider default configuration';
     }
 
-    async createNewGame(config = { humanPlayer: 'p1', aiProvider: 'bedrock', aiModel: null, reasoningEffort: null, seed: null }) {
+    async copyInviteUrl() {
+        const input = document.getElementById('inviteUrlInput');
+        const btn = document.getElementById('copyInviteBtn');
+        if (!input || !input.value) return;
+
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(input.value);
+            } else {
+                input.select();
+                document.execCommand('copy');
+            }
+            if (btn) {
+                const label = btn.querySelector('.btn-label');
+                if (label) {
+                    label.textContent = 'COPIED!';
+                    setTimeout(() => {
+                        label.textContent = 'COPY LINK';
+                    }, 2000);
+                }
+            }
+            this.addTerminalLine('>> P2 JOIN LINK COPIED TO CLIPBOARD', 'success');
+        } catch (err) {
+            input.select();
+            this.addTerminalLine('>> SELECT AND COPY THE P2 JOIN LINK ABOVE', 'warning');
+        }
+    }
+
+    async createNewGame(config = { seed: null }) {
         try {
             const response = await fetch(`${this.apiBase}/games`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(config)
+                body: JSON.stringify({ seed: config.seed ?? null })
             });
 
             if (!response.ok) {
@@ -283,19 +225,25 @@ class GameController {
             }
 
             const data = await response.json();
-            this.gameId = data.gameId;
-            this.gameState.currentPlayer = data.humanPlayer;
+            this.gameId = data.game_id;
+            this.token = data.seats.p1.token;
+            this.gameState.currentPlayer = 'p1';
+            this.gameState.submitted = false;
 
-            // Update URL with game ID
+            // Update browser URL with p1 game + token so reload reconnects as p1
             const url = new URL(window.location);
-            url.searchParams.set('gameId', this.gameId);
+            url.searchParams.set('game', this.gameId);
+            url.searchParams.set('token', this.token);
             window.history.pushState({}, '', url);
 
-            this.addTerminalLine(`>> GAME CREATED: ${this.gameId}`, 'success');
-            this.addTerminalLine(`>> YOU ARE PLAYER ${data.humanPlayer.toUpperCase()}`, 'success');
-            this.addTerminalLine(`>> AI IS PLAYER ${data.aiPlayer.toUpperCase()}`, 'system');
+            const p2JoinUrl = data.seats.p2.join_url;
+            this.showInviteBanner(p2JoinUrl);
 
-            this.loadStateFromResponse(data.state);
+            this.addTerminalLine(`>> GAME CREATED: ${this.gameId}`, 'success');
+            this.addTerminalLine('>> YOU ARE PLAYER 1 (GREEN)', 'success');
+            this.addTerminalLine(`>> SHARE P2 JOIN LINK: ${p2JoinUrl}`, 'warning');
+
+            await this.loadGameState();
             this.connectWebSocket();
 
         } catch (error) {
@@ -306,10 +254,11 @@ class GameController {
 
     async loadGameState() {
         try {
-            // Add debug parameter if in debug mode
-            const url = this.debugMode
-                ? `${this.apiBase}/games/${this.gameId}/state?debug=true`
-                : `${this.apiBase}/games/${this.gameId}/state`;
+            const params = new URLSearchParams({ token: this.token });
+            if (this.debugMode) {
+                params.set('debug', 'true');
+            }
+            const url = `${this.apiBase}/games/${this.gameId}/state?${params.toString()}`;
 
             const response = await fetch(url);
 
@@ -318,13 +267,25 @@ class GameController {
             }
 
             const data = await response.json();
+            if (data.playerId) {
+                this.gameState.currentPlayer = data.playerId;
+            }
+            this.gameState.submitted = Boolean(data.submitted);
+            this.lastResolvedTurn = data.turn;
+
             this.loadStateFromResponse(data.state);
 
             if (data.events) {
                 this.displayEvents(data.events);
             }
+            if (data.winner) {
+                this.handleGameOver(data.winner);
+            }
 
-            this.addTerminalLine('>> GAME STATE LOADED', 'success');
+            const seatLabel = this.gameState.currentPlayer === 'p1'
+                ? 'PLAYER 1 (GREEN)'
+                : 'PLAYER 2 (RED)';
+            this.addTerminalLine(`>> SEAT ASSIGNED: ${seatLabel}`, 'success');
 
         } catch (error) {
             this.addTerminalLine(`ERROR: Failed to load game - ${error.message}`, 'error');
@@ -336,6 +297,11 @@ class GameController {
         // Convert API response format to internal format
         this.gameState.turn = state.turn;
         this.gameState.phase = state.phase;
+        if (state.phase === 'WAITING_FOR_OPPONENT') {
+            this.gameState.submitted = true;
+        } else if (state.phase === 'AWAITING_ORDERS') {
+            this.gameState.submitted = false;
+        }
 
         // Scale star coordinates from game grid (0-11, 0-9) to canvas pixels (800x800)
         // Game uses integer coordinates, we need to map them to pixel positions
@@ -375,9 +341,12 @@ class GameController {
     }
 
     connectWebSocket() {
-        // Add debug parameter if in debug mode
-        const debugParam = this.debugMode ? '?debug=true' : '';
-        const wsUrl = `ws://${window.location.host}/ws/games/${this.gameId}${debugParam}`;
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const params = new URLSearchParams({ token: this.token });
+        if (this.debugMode) {
+            params.set('debug', 'true');
+        }
+        const wsUrl = `${wsProto}//${window.location.host}/ws/games/${this.gameId}?${params.toString()}`;
         this.websocket = new WebSocket(wsUrl);
 
         this.websocket.onopen = () => {
@@ -405,21 +374,29 @@ class GameController {
     handleWebSocketMessage(data) {
         switch (data.type) {
             case 'CONNECTED':
+                if (data.playerId) {
+                    this.gameState.currentPlayer = data.playerId;
+                }
+                this.gameState.submitted = Boolean(data.submitted);
+                this.lastResolvedTurn = data.turn;
                 this.loadStateFromResponse(data.state);
+                if (data.winner) {
+                    this.handleGameOver(data.winner);
+                }
                 break;
 
-            case 'AI_THINKING':
-                this.gameState.phase = 'AI_THINKING';
-                document.getElementById('phaseIndicator').textContent = 'AI THINKING';
-                this.updateTelemetryIndicators();
-                this.addTerminalLine('>> AI OPPONENT IS CALCULATING STRATEGY...', 'warning');
+            case 'OPPONENT_SUBMITTED':
+                this.addTerminalLine('>> OPPONENT HAS SUBMITTED ORDERS', 'warning');
                 break;
 
-            case 'TURN_EXECUTED':
-                this.addTerminalLine(`>> TURN ${data.turn} EXECUTED`, 'success');
+            case 'TURN_RESOLVED':
+                this.gameState.submitted = false;
+                this.lastResolvedTurn = data.turn;
+                this.addTerminalLine(`>> TURN ${data.turn} RESOLVED`, 'success');
                 this.loadStateFromResponse(data.state);
-                this.displayEvents(data.events);
-
+                if (data.events) {
+                    this.displayEvents(data.events);
+                }
                 if (data.winner) {
                     this.handleGameOver(data.winner);
                 }
@@ -1065,13 +1042,18 @@ class GameController {
     async submitTurn() {
         console.log('submitTurn called, orders:', this.gameState.orders);
 
-        if (this.gameState.orders.length === 0) {
-            this.addTerminalLine('NO ORDERS TO SUBMIT. ORDERS REQUIRED TO END TURN.', 'warning');
+        if (!this.gameId || !this.token) {
+            this.addTerminalLine('ERROR: No active game session', 'error');
             return;
         }
 
-        if (!this.gameId) {
-            this.addTerminalLine('ERROR: No active game session', 'error');
+        if (this.gameState.submitted || this.gameState.phase === 'WAITING_FOR_OPPONENT') {
+            this.addTerminalLine('ORDERS ALREADY SUBMITTED FOR THIS TURN. WAITING FOR OPPONENT.', 'warning');
+            return;
+        }
+
+        if (this.gameState.phase === 'COMPLETED') {
+            this.addTerminalLine('GAME HAS ALREADY ENDED.', 'warning');
             return;
         }
 
@@ -1082,27 +1064,39 @@ class GameController {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                    token: this.token,
                     orders: this.gameState.orders
                 })
             });
 
             const data = await response.json();
 
-            if (!response.ok || !data.accepted) {
-                this.addTerminalLine('ORDER SUBMISSION FAILED:', 'error');
-                data.errors.forEach(err => {
-                    this.addTerminalLine(`  - ${err}`, 'error');
-                });
+            if (!response.ok) {
+                this.addTerminalLine(`ORDER SUBMISSION ERROR: ${data.detail || response.statusText}`, 'error');
                 return;
             }
 
-            this.addTerminalLine('ORDERS ACCEPTED. AWAITING AI RESPONSE...', 'success');
-
-            // Clear local orders queue
+            // Clear local orders queue (server locks submission once per turn)
             this.gameState.orders = [];
-            this.updateOrdersList();
 
-            // Turn execution will be handled via WebSocket
+            if (!data.accepted) {
+                this.addTerminalLine('ORDER SUBMISSION FAILED:', 'error');
+                (data.errors || []).forEach(err => {
+                    this.addTerminalLine(`  - ${err}`, 'error');
+                });
+            }
+
+            if (data.status === 'waiting_for_opponent') {
+                this.gameState.submitted = true;
+                this.gameState.phase = 'WAITING_FOR_OPPONENT';
+                if (data.accepted) {
+                    this.addTerminalLine('ORDERS ACCEPTED. WAITING FOR OPPONENT...', 'success');
+                }
+                this.updateUI();
+            } else if (data.state) {
+                this.gameState.submitted = false;
+                this.loadStateFromResponse(data.state);
+            }
 
         } catch (error) {
             this.addTerminalLine(`ERROR: ${error.message}`, 'error');
@@ -1159,6 +1153,22 @@ class GameController {
         document.getElementById('turnNumber').textContent = this.gameState.turn.toString().padStart(3, '0');
         document.getElementById('phaseIndicator').textContent = this.gameState.phase;
 
+        const seatBadge = document.getElementById('seatBadge');
+        if (seatBadge && this.gameId) {
+            seatBadge.classList.remove('hidden', 'p1', 'p2');
+            seatBadge.classList.add(this.gameState.currentPlayer);
+            seatBadge.textContent = this.gameState.currentPlayer === 'p1' ? 'P1 (GREEN)' : 'P2 (RED)';
+        }
+
+        const submitBtn = document.getElementById('submitTurn');
+        if (submitBtn) {
+            submitBtn.disabled = Boolean(
+                this.gameState.submitted ||
+                this.gameState.phase === 'WAITING_FOR_OPPONENT' ||
+                this.gameState.phase === 'COMPLETED'
+            );
+        }
+
         // Update RX/TX indicators based on phase
         this.updateTelemetryIndicators();
 
@@ -1172,21 +1182,15 @@ class GameController {
         const rxIndicator = document.getElementById('rxIndicator');
         const txIndicator = document.getElementById('txIndicator');
 
-        console.log('Updating telemetry indicators, phase:', this.gameState.phase);
-
-        // RX blinks when receiving (AI thinking)
-        // TX blinks when transmitting (awaiting human orders)
-        if (this.gameState.phase === 'AI_THINKING') {
-            console.log('Setting RX to blink');
+        // RX blinks while waiting for the opponent to submit
+        // TX blinks when awaiting local player's orders
+        if (this.gameState.phase === 'WAITING_FOR_OPPONENT') {
             rxIndicator.classList.add('blink');
             txIndicator.classList.remove('blink');
         } else if (this.gameState.phase === 'AWAITING_ORDERS' || this.gameState.phase === 'ORDERS') {
-            console.log('Setting TX to blink');
             rxIndicator.classList.remove('blink');
             txIndicator.classList.add('blink');
         } else {
-            console.log('Phase is:', this.gameState.phase, '- neither blinks');
-            // Game over or other states - neither blinks
             rxIndicator.classList.remove('blink');
             txIndicator.classList.remove('blink');
         }

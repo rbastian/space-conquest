@@ -3,32 +3,41 @@
 from pydantic import BaseModel, Field
 
 
+class SeatInfo(BaseModel):
+    """Join information for a single player seat."""
+
+    token: str
+    join_url: str
+
+
 class GameStateResponse(BaseModel):
     """Response containing current game state."""
 
     gameId: str  # noqa: N815
+    playerId: str  # noqa: N815
     turn: int
     phase: str
     winner: str | None
     state: dict
     events: dict | None = None
+    submitted: bool
 
 
 class CreateGameResponse(BaseModel):
     """Response after creating a new game."""
 
-    gameId: str  # noqa: N815
-    humanPlayer: str  # noqa: N815
-    aiPlayer: str  # noqa: N815
+    game_id: str
     seed: int
-    state: dict
+    seats: dict[str, SeatInfo]
 
 
 class SubmitOrdersResponse(BaseModel):
     """Response after submitting orders."""
 
     accepted: bool
+    status: str | None = None
     turn: int | None = None
+    state: dict | None = None
     errors: list[str] = Field(default_factory=list)
     winner: str | None = None
 
