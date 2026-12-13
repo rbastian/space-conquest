@@ -5,18 +5,8 @@ description = "A turn-based 4X strategy game where players compete to capture ea
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "boto3>=1.28.0",
     "pydantic>=2.0",
-    "tenacity>=8.0",
     "textual>=0.47.0",
-    "langchain>=0.3.0",
-    "langchain-core>=0.3.0",
-    "langchain-community>=0.3.0",
-    "langchain-aws>=0.2.0",
-    "langchain-openai>=0.2.0",
-    "langchain-anthropic>=0.2.0",
-    "langchain-ollama>=0.2.0",
-    "langgraph>=0.2.0",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "websockets>=13.0",
@@ -24,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "httpx2>=2.14.0",
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
     "ty>=0.0.8",
@@ -60,6 +51,7 @@ addopts = "-v"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.14.0",
     "pytest>=9.1.1",
     "ruff>=0.17.6",
     "ty>=0.0.58",
