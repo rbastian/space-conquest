@@ -391,6 +391,7 @@ class GameController {
 
             case 'TURN_RESOLVED':
                 this.gameState.submitted = false;
+                this.gameState.orders = [];
                 this.lastResolvedTurn = data.turn;
                 this.addTerminalLine(`>> TURN ${data.turn} RESOLVED`, 'success');
                 this.loadStateFromResponse(data.state);
