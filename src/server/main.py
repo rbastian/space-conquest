@@ -149,8 +149,10 @@ async def submit_orders(game_id: str, request: SubmitOrdersRequest):
             detail=f"Game already ended. Winner: {session.game.winner}",
         )
 
+    submitted_turn = session.game.turn
+
     async with session.lock:
-        if seat.pending_orders is not None:
+        if session.game.turn != submitted_turn or seat.pending_orders is not None:
             raise HTTPException(
                 status_code=409,
                 detail="Orders already submitted for this turn",
