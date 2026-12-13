@@ -228,11 +228,17 @@ async def submit_orders(game_id: str, request: SubmitOrdersRequest):
 
 
 @app.delete("/api/games/{game_id}")
-async def delete_game(game_id: str):
-    """Delete a game session."""
-    if sessions.delete(game_id):
-        return {"message": f"Game {game_id} deleted"}
-    raise HTTPException(status_code=404, detail="Game not found")
+async def delete_game(game_id: str, token: str | None = None):
+    """Delete a game session using either seat's token."""
+    session = sessions.get(game_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    if not session.get_seat_by_token(token):
+        raise HTTPException(status_code=403, detail="Invalid or missing token")
+
+    sessions.delete(game_id)
+    return {"message": f"Game {game_id} deleted"}
 
 
 # ============================================
