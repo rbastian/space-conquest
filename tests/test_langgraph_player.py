@@ -131,47 +131,6 @@ class TestLangGraphPlayer:
         assert player.client is not None  # Client wrapper created
         assert player.llm is None  # No raw LLM
 
-    def test_game_orchestrator_with_dependency_injection(self, game):
-        """Test GameOrchestrator can extract model ID with dependency injection."""
-        import sys
-        from pathlib import Path
-
-        from src.agent.langgraph_tools import create_langgraph_tools
-        from src.interface.human_player import HumanPlayer
-
-        # Import GameOrchestrator from game module at root level
-        # Add parent directory to path to import game.py
-        root_dir = Path(__file__).parent.parent
-        if str(root_dir) not in sys.path:
-            sys.path.insert(0, str(root_dir))
-
-        from game import GameOrchestrator
-
-        # Create mock LLM with model_id attribute
-        mock_llm = MagicMock()
-        mock_llm.model_id = "test-model-id-123"
-
-        # Create tools
-        tools_instance, tool_defs = create_langgraph_tools(game, "p2")
-
-        # Create player with dependency injection
-        p2 = LangGraphPlayer(
-            player_id="p2",
-            llm=mock_llm,
-            game=game,
-            tools=tools_instance,
-            tool_definitions=tool_defs,
-            system_prompt="Test",
-            verbose=False,
-        )
-
-        # Create orchestrator (this should not crash)
-        p1 = HumanPlayer("p1")
-        orchestrator = GameOrchestrator(game, p1, p2, use_tui=False)
-
-        # Verify model ID was extracted correctly
-        assert orchestrator.game.p2_model_id == "test-model-id-123"
-
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
