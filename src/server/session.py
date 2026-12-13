@@ -4,7 +4,6 @@ import asyncio
 import logging
 import secrets
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -51,7 +50,6 @@ class GameSession:
     executor: TurnExecutor
     seats: dict[str, Seat]
     phase: str = "AWAITING_ORDERS"  # "AWAITING_ORDERS" | "EXECUTING" | "COMPLETED"
-    _debug_connections: set[WebSocket] = field(default_factory=set, repr=False)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     def get_seat_by_token(self, token: str | None) -> Seat | None:
@@ -75,33 +73,16 @@ class GameSession:
             return "WAITING_FOR_OPPONENT"
         return "AWAITING_ORDERS"
 
-    def get_state_for_human(self, player_id: str, debug: bool = False) -> dict:
-        """Serialize game state for a seat with optional fog-of-war filtering.
+    def get_state_for_human(self, player_id: str) -> dict:
+        """Serialize game state for a seat with fog-of-war filtering.
 
         Args:
             player_id: Seat player ID ("p1" or "p2")
-            debug: If True, return full game state without fog-of-war filtering
 
         Returns:
             Dictionary with game state filtered to the seat's perspective
         """
         phase = self.phase_for(player_id)
-
-        if debug:
-            all_stars = [self._serialize_star(star, visited=True) for star in self.game.stars]
-            all_fleets = [self._serialize_fleet(fleet) for fleet in self.game.fleets]
-            own_fleets = [f for f in all_fleets if f.get("owner") == player_id]
-
-            return {
-                "turn": self.game.turn,
-                "phase": phase,
-                "winner": self.game.winner,
-                "stars": all_stars,
-                "fleets": all_fleets,
-                "yourStars": [s for s in all_stars if s.get("owner") == player_id],
-                "yourFleets": own_fleets,
-            }
-
         player = self.game.players[player_id]
 
         controlled_stars = []
@@ -288,41 +269,10 @@ class GameSession:
         for ws in disconnected:
             self.remove_connection(player_id, ws)
 
-    async def send_state_to_seat(
-        self, player_id: str, make_message: Callable[[bool], dict]
-    ) -> None:
-        """Send a per-connection payload (respecting per-socket debug flag) to `player_id`."""
-        seat = self.seats[player_id]
-        disconnected: list[WebSocket] = []
-        normal_payload: dict | None = None
-        debug_payload: dict | None = None
-
-        for ws in list(seat.connections):
-            is_debug = ws in self._debug_connections
-            if is_debug:
-                if debug_payload is None:
-                    debug_payload = make_message(True)
-                payload = debug_payload
-            else:
-                if normal_payload is None:
-                    normal_payload = make_message(False)
-                payload = normal_payload
-
-            try:
-                await ws.send_json(payload)
-            except Exception as e:
-                logger.warning(f"Failed to send to WebSocket for {player_id}: {e}")
-                disconnected.append(ws)
-
-        for ws in disconnected:
-            self.remove_connection(player_id, ws)
-
-    def add_connection(self, player_id: str, websocket: WebSocket, debug: bool = False) -> None:
+    def add_connection(self, player_id: str, websocket: WebSocket) -> None:
         """Add a WebSocket connection to a seat."""
         seat = self.seats[player_id]
         seat.connections.add(websocket)
-        if debug:
-            self._debug_connections.add(websocket)
         logger.info(
             f"WebSocket connected to game {self.id} seat {player_id}, "
             f"seat connections: {len(seat.connections)}"
@@ -332,7 +282,6 @@ class GameSession:
         """Remove a WebSocket connection from a seat."""
         seat = self.seats[player_id]
         seat.connections.discard(websocket)
-        self._debug_connections.discard(websocket)
         logger.info(
             f"WebSocket disconnected from game {self.id} seat {player_id}, "
             f"remaining: {len(seat.connections)}"

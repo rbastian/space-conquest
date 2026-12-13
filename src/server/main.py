@@ -110,7 +110,7 @@ async def create_game(
 
 
 @app.get("/api/games/{game_id}/state", response_model=GameStateResponse)
-async def get_game_state(game_id: str, token: str | None = None, debug: bool = False):
+async def get_game_state(game_id: str, token: str | None = None):
     """Get current game state from the perspective of the seat identified by `token`."""
     session = sessions.get(game_id)
     if not session:
@@ -126,7 +126,7 @@ async def get_game_state(game_id: str, token: str | None = None, debug: bool = F
         turn=session.game.turn,
         phase=session.phase_for(seat.player_id),
         winner=session.game.winner,
-        state=session.get_state_for_human(seat.player_id, debug=debug),
+        state=session.get_state_for_human(seat.player_id),
         events=session.get_last_turn_events(seat.player_id),
         submitted=seat.pending_orders is not None,
     )
@@ -194,17 +194,16 @@ async def submit_orders(game_id: str, request: SubmitOrdersRequest):
             logger.info(f"Game {game_id}: Turn {session.game.turn} resolved")
 
             for seat_id in SEAT_IDS:
-
-                def make_turn_resolved(conn_debug: bool, sid: str = seat_id) -> dict:
-                    return {
+                await session.send_to_seat(
+                    seat_id,
+                    {
                         "type": "TURN_RESOLVED",
                         "turn": session.game.turn,
-                        "events": session.get_last_turn_events(sid),
-                        "state": session.get_state_for_human(sid, debug=conn_debug),
+                        "events": session.get_last_turn_events(seat_id),
+                        "state": session.get_state_for_human(seat_id),
                         "winner": session.game.winner,
-                    }
-
-                await session.send_state_to_seat(seat_id, make_turn_resolved)
+                    },
+                )
                 if session.game.winner:
                     await session.send_to_seat(
                         seat_id,
@@ -244,7 +243,6 @@ async def websocket_endpoint(
     websocket: WebSocket,
     game_id: str,
     token: str | None = None,
-    debug: bool = False,
 ):
     """WebSocket connection for per-seat real-time game updates."""
     session = sessions.get(game_id)
@@ -258,7 +256,7 @@ async def websocket_endpoint(
         return
 
     await websocket.accept()
-    session.add_connection(seat.player_id, websocket, debug=debug)
+    session.add_connection(seat.player_id, websocket)
 
     try:
         await websocket.send_json(
@@ -267,14 +265,14 @@ async def websocket_endpoint(
                 "gameId": game_id,
                 "playerId": seat.player_id,
                 "turn": session.game.turn,
-                "state": session.get_state_for_human(seat.player_id, debug=debug),
+                "state": session.get_state_for_human(seat.player_id),
                 "submitted": seat.pending_orders is not None,
                 "events": session.get_last_turn_events(seat.player_id),
                 "winner": session.game.winner,
             }
         )
 
-        logger.info(f"WebSocket connected to game {game_id} seat {seat.player_id} (debug={debug})")
+        logger.info(f"WebSocket connected to game {game_id} seat {seat.player_id}")
 
         while True:
             data = await websocket.receive_json()
