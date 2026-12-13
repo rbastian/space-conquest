@@ -42,10 +42,9 @@ The 12×10 board is divided into 4 equal quadrants to ensure balanced star distr
 - **Home stars**: One player home star in Q1 corner, one in Q4 corner (randomly assigned)
 
 **Rationale**:
-- Guarantees balanced expansion opportunities for both players
+- Balances expansion opportunities at the quadrant level
 - Home regions (Q1, Q4) are slightly richer to support early expansion
 - Neutral regions (Q2, Q3) create contested border zones
-- Prevents scenarios where one player has 5+ nearby stars while other has 2
 - Preserves randomness within quadrants for replayability
 
 ### Home Star Placement
@@ -59,15 +58,11 @@ The 12×10 board is divided into 4 equal quadrants to ensure balanced star distr
   - Exact position randomly selected within constraint (using seeded RNG)
 - **Guaranteed separation**: ≥6 parsecs minimum between player home stars
 - **Determinism**: Same seed produces same corner assignments and positions
-- **Home region guarantee**: Each home region (3-parsec radius) contains 3-4 total stars (including home star)
-  - This ensures 2-3 NPC targets within 3 parsecs of each home
-  - Prevents trivial home star identification
-  - Provides fair early expansion opportunities
 
 ### NPC Star Placement
 - 14 NPC stars distributed across quadrants per allocation (Q1:3, Q2:3, Q3:3, Q4:3)
 - **Within-quadrant placement**: Random selection of unoccupied cells within each quadrant
-- **Home region constraint**: 1-2 NPC stars placed within 3 parsecs of each home star
+- The number of NPC stars within three parsecs of a home star varies with the generated positions.
 - **Collision avoidance**: Stars never placed on occupied cells
 
 ### Resource Unit (RU) Distribution
@@ -78,10 +73,10 @@ The 12×10 board is divided into 4 equal quadrants to ensure balanced star distr
   - Q3 (3 NPC stars): {1, 2, 3} = 6 RU total
   - Q4 (4 NPC stars): {1, 2, 2, 3} = 8 RU total
 - **Assignment**: RU values shuffled randomly within each quadrant (preserves local variance)
-- **Rationale**: Ensures both players have access to similar total economic potential (±2 RU variance between home regions vs ±6 RU with pure random)
+- The quadrant budgets balance total economic potential across the map.
 
 ### Design Goals
-1. **Fair starting positions**: Both players have 3-4 stars in home region
+1. **Fair starting positions** use the same placement rules for both players' home stars.
 2. **Balanced economy**: Quadrants have similar total RU value (6-8 RU per quadrant)
 3. **Strategic variety**: Exact star positions and RU assignments vary by seed
 4. **Contested zones**: Border areas between quadrants create natural battlegrounds
@@ -324,7 +319,7 @@ Unit tests must verify:
 | NPC_RU_RANGE | [1,3] | NPC resource unit range |
 | HYPERSPACE_LOSS | 0.02 | 2% fleet destruction chance per turn |
 | REBELLION_CHANCE | 0.5 | 50% if under-garrisoned |
-| HOME_DISTANCE_RANGE | [0,3] | Chebyshev distance from corners (maintains 7-11 parsec separation between homes, ensures 2-4 stars per home region) |
+| HOME_DISTANCE_RANGE | [0,3] | Allowed Chebyshev distance of each home star from its assigned corner |
 | MOVE_RATE | 1 | Parsecs per turn |
 | RNG_SEED_DEFAULT | 42 | Default seed for testing |
 

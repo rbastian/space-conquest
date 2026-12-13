@@ -32,8 +32,9 @@ RNG_SEED_DEFAULT = 42  # Default seed for testing
 def calculate_hyperspace_cumulative_risk(distance: int) -> float:
     """Calculate cumulative hyperspace loss probability for a journey.
 
-    Uses n log n scaling: risk = k × distance × log(distance)
-    where k = HYPERSPACE_LOSS_BASE (0.02 or 2%)
+    For journeys longer than one turn, uses n log n scaling:
+    risk = k × distance × log₂(distance), capped at 99%,
+    where k = HYPERSPACE_LOSS_BASE (0.02 or 2%).
 
     This makes longer journeys disproportionately riskier, incentivizing
     waypoint stops and strategic route planning.
@@ -45,10 +46,10 @@ def calculate_hyperspace_cumulative_risk(distance: int) -> float:
         Cumulative probability of fleet loss (0.0 to 1.0)
 
     Examples:
-        - 1 turn: 0% (log(1) = 0, special case)
-        - 4 turns: ~11%
-        - 8 turns: ~33%
-        - 12 turns: ~50%
+        - 1 turn: 2% (base rate)
+        - 4 turns: 16%
+        - 8 turns: 48%
+        - 12 turns: ~86%
     """
     if distance <= 0:
         return 0.0
