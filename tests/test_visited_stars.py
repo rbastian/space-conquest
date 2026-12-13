@@ -69,6 +69,7 @@ class TestVisitedStarsFogOfWar:
                 target_star = star
                 break
 
+        assert target_star is not None
         # Add star 3 times (simulating 3 fleet arrivals)
         player.visited_stars.add(target_star.id)
         player.visited_stars.add(target_star.id)

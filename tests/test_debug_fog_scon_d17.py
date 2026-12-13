@@ -43,7 +43,9 @@ def new_game(client):
     created = client.post("/api/games", json={"seed": 42}).json()
     game_id = created["game_id"]
     tokens = {seat: created["seats"][seat]["token"] for seat in SEATS}
-    game = sessions.get(game_id).game
+    session = sessions.get(game_id)
+    assert session is not None
+    game = session.game
     for seat in SEATS:
         game.fleets.append(
             Fleet(
@@ -69,7 +71,9 @@ def submit_both(client, game_id, tokens):
 
 def assert_hides_opponent(game_id, seat, state):
     """`state` shows nothing of the opponent's unvisited home or fleets."""
-    enemy_home = sessions.get(game_id).game.players[OTHER[seat]].home_star
+    session = sessions.get(game_id)
+    assert session is not None
+    enemy_home = session.game.players[OTHER[seat]].home_star
     star = next(s for s in state["stars"] if s["id"] == enemy_home)
     assert (star["owner"], star["ships"], star["baseRU"], star["isHome"]) == (None, 0, 0, False)
     assert [f["id"] for f in state["fleets"]] == [f"hidden-{seat}"]

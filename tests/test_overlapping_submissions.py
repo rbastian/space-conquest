@@ -12,8 +12,9 @@ Criterion 3 is the project gate.
 
 import asyncio
 from threading import Event
+from typing import cast
 
-from fastapi import HTTPException
+from fastapi import HTTPException, WebSocket
 
 from src.models.game import Game
 from src.models.order import Order
@@ -88,7 +89,8 @@ def test_criterion_1_overlapping_submission_from_the_other_seat_is_still_accepte
     async def run():
         session = await sessions.create_session(seed=42)
         socket = PausingSocket()
-        session.seats["p2"].connections.add(socket)
+        # Broadcasting only calls send_json, which the test double implements.
+        session.seats["p2"].connections.add(cast(WebSocket, socket))
 
         def request_for(seat_id: str) -> SubmitOrdersRequest:
             return SubmitOrdersRequest(token=session.seats[seat_id].token, orders=[])
