@@ -51,3 +51,13 @@ class TestChebyshevDistance:
         """Test that distance is symmetric."""
         assert chebyshev_distance(1, 2, 5, 8) == chebyshev_distance(5, 8, 1, 2)
         assert chebyshev_distance(0, 0, 11, 9) == chebyshev_distance(11, 9, 0, 0)
+
+    def test_ac3_distance_cases_ported_from_calculate_distance(self):
+        """scon-3r6.1 AC3: star pairs from the old test_calculate_distance.py."""
+        a, b, c, d = (0, 0), (3, 0), (0, 4), (5, 5)
+
+        assert chebyshev_distance(*a, *b) == 3  # horizontal
+        assert chebyshev_distance(*b, *a) == 3  # reverse direction
+        assert chebyshev_distance(*a, *c) == 4  # vertical
+        assert chebyshev_distance(*a, *d) == 5  # diagonal
+        assert chebyshev_distance(*a, *a) == 0  # same star
