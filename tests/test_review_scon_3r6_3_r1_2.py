@@ -34,6 +34,6 @@ def test_invalid_seat_token_with_accent_is_rejected(transport):
         else:
             query = urlencode({"token": token})
             with pytest.raises(WebSocketDisconnect) as rejected:
-                with client.websocket_connect(f"/ws/games/{game_id}?{query}"):
-                    pytest.fail("The invalid token opened a WebSocket")
+                with client.websocket_connect(f"/ws/games/{game_id}?{query}") as ws:
+                    ws.receive_json()
             assert rejected.value.code == 1008

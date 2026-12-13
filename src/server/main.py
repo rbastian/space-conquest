@@ -265,6 +265,7 @@ async def websocket_endpoint(
 
     seat = session.get_seat_by_token(token)
     if not seat:
+        await websocket.accept()
         await websocket.close(code=1008, reason="Invalid or missing token")
         return
 
