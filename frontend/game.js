@@ -22,6 +22,7 @@ class GameController {
         this.token = null;
         this.websocket = null;
         this.lastResolvedTurn = 1;
+        this.pendingSubmittedOrders = null;
 
         // Parse URL parameters for debug mode
         const urlParams = new URLSearchParams(window.location.search);
@@ -391,6 +392,12 @@ class GameController {
 
             case 'TURN_RESOLVED':
                 this.gameState.submitted = false;
+                if (this.pendingSubmittedOrders) {
+                    this.gameState.orders = this.gameState.orders.filter(
+                        order => !this.pendingSubmittedOrders.has(order)
+                    );
+                    this.pendingSubmittedOrders = null;
+                }
                 this.lastResolvedTurn = data.turn;
                 this.addTerminalLine(`>> TURN ${data.turn} RESOLVED`, 'success');
                 this.loadStateFromResponse(data.state);
@@ -1058,6 +1065,8 @@ class GameController {
         }
 
         const submittedTurn = this.gameState.turn;
+        const submittedOrders = new Set(this.gameState.orders);
+        this.pendingSubmittedOrders = submittedOrders;
         this.addTerminalLine(`SUBMITTING ${this.gameState.orders.length} ORDER(S)...`, 'system');
 
         try {
@@ -1073,6 +1082,9 @@ class GameController {
             const data = await response.json();
 
             if (!response.ok) {
+                if (this.pendingSubmittedOrders === submittedOrders) {
+                    this.pendingSubmittedOrders = null;
+                }
                 this.addTerminalLine(`ORDER SUBMISSION ERROR: ${data.detail || response.statusText}`, 'error');
                 return;
             }
@@ -1081,8 +1093,14 @@ class GameController {
                 return;
             }
 
-            // Clear local orders queue (server locks submission once per turn)
-            this.gameState.orders = [];
+            if (this.pendingSubmittedOrders === submittedOrders) {
+                this.pendingSubmittedOrders = null;
+            }
+
+            // Clear only the orders that were submitted (preserve any queued since)
+            this.gameState.orders = this.gameState.orders.filter(
+                order => !submittedOrders.has(order)
+            );
 
             if (!data.accepted) {
                 this.addTerminalLine('ORDER SUBMISSION FAILED:', 'error');
@@ -1104,6 +1122,9 @@ class GameController {
             }
 
         } catch (error) {
+            if (this.pendingSubmittedOrders === submittedOrders) {
+                this.pendingSubmittedOrders = null;
+            }
             this.addTerminalLine(`ERROR: ${error.message}`, 'error');
             console.error('Submit orders error:', error);
         }
