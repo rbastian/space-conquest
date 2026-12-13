@@ -147,8 +147,6 @@ def main():
     print(f"   Turn: {game.turn}")
     print(f"   P1 fleets: {len([f for f in game.fleets if f.owner == 'p1'])}")
     print(f"   P2 fleets: {len([f for f in game.fleets if f.owner == 'p2'])}")
-    print("\nTo monitor this game, run:")
-    print("   python monitor_game.py state/test_game.json")
 
 
 if __name__ == "__main__":
