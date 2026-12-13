@@ -249,6 +249,7 @@ async def websocket_endpoint(
     """WebSocket connection for per-seat real-time game updates."""
     session = sessions.get(game_id)
     if not session:
+        await websocket.accept()
         await websocket.close(code=1008, reason="Game not found")
         return
 
