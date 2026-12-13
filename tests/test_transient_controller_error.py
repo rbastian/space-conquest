@@ -55,7 +55,9 @@ class Match:
         self.id = created["game_id"]
         self.token = created["seats"][human]["token"]
         self.human = human
-        self.session = sessions.get(self.id)
+        session = sessions.get(self.id)
+        assert session is not None
+        self.session = session
         self.session.seats[other].controller = controller
 
     def send(self, ships: int) -> list[dict]:
