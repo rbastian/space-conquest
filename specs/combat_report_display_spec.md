@@ -24,8 +24,6 @@ Combat reports are critical feedback moments that inform players about the outco
 ### 1.3 Cross-References
 
 - [Space Conquest Core Spec](/specs/space_conquest_spec.md) — Combat mechanics and resolution
-- [LLM Player 2 Agent Spec](/specs/llm_player_2_agent_spec.md) — Observation format and data structures
-- [LLM Opponent Naming Design](/specs/llm_opponent_naming_design.md) — Admiral naming conventions
 
 ---
 

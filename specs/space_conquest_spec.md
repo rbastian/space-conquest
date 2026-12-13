@@ -17,11 +17,11 @@ Game emphasizes deterministic combat, fog-of-war intelligence, and simultaneous 
 ## 3. Star Placement
 
 ### Overview
-- Total stars: **16** (2 player home stars + 14 NPC stars)
-- Star density: 13.3% (16 stars / 120 cells)
+- Total stars: **18** (2 player home stars + 16 NPC stars)
+- Star density: 15% (18 stars / 120 cells)
 - Distribution method: **Balanced quadrant allocation** ensures fair strategic balance
-- **Star IDs (A-P) are assigned randomly** using the game's RNG seed:
-  - Shuffle the list ['A','B',...,'P'] using seeded RNG
+- **Star IDs (A-P, R, S) are assigned randomly** using the game's RNG seed:
+  - Shuffle the list ['A','B',...,'P','R','S'] using seeded RNG
   - Assign letters to stars in generation order (not coordinate order)
   - **Rationale**: Random assignment eliminates information leakage - letter codes reveal no strategic information about star location or importance
   - Maintains determinism: same seed always produces same letter assignments
@@ -36,14 +36,14 @@ The 12×10 board is divided into 4 equal quadrants to ensure balanced star distr
 
 ### Star Distribution by Quadrant
 - **Q1 (Northwest)**: 4 NPC stars (8 RU total: {1,2,2,3})
-- **Q2 (Northeast)**: 3 NPC stars (6 RU total: {1,2,3})
-- **Q3 (Southwest)**: 3 NPC stars (6 RU total: {1,2,3})
+- **Q2 (Northeast)**: 4 NPC stars (8 RU total: {1,2,2,3})
+- **Q3 (Southwest)**: 4 NPC stars (8 RU total: {1,2,2,3})
 - **Q4 (Southeast)**: 4 NPC stars (8 RU total: {1,2,2,3})
 - **Home stars**: One player home star in Q1 corner, one in Q4 corner (randomly assigned)
 
 **Rationale**:
 - Balances expansion opportunities at the quadrant level
-- Home regions (Q1, Q4) are slightly richer to support early expansion
+- All quadrants have the same star count and RU budget
 - Neutral regions (Q2, Q3) create contested border zones
 - Preserves randomness within quadrants for replayability
 
@@ -60,24 +60,20 @@ The 12×10 board is divided into 4 equal quadrants to ensure balanced star distr
 - **Determinism**: Same seed produces same corner assignments and positions
 
 ### NPC Star Placement
-- 14 NPC stars distributed across quadrants per allocation (Q1:3, Q2:3, Q3:3, Q4:3)
+- 16 NPC stars distributed across quadrants per allocation (Q1:4, Q2:4, Q3:4, Q4:4)
 - **Within-quadrant placement**: Random selection of unoccupied cells within each quadrant
 - The number of NPC stars within three parsecs of a home star varies with the generated positions.
 - **Collision avoidance**: Stars never placed on occupied cells
 
 ### Resource Unit (RU) Distribution
-- **Total NPC RU**: 28 (average 2 RU per star)
-- **Balanced per quadrant**: Each quadrant has predetermined RU budget
-  - Q1 (4 NPC stars): {1, 2, 2, 3} = 8 RU total
-  - Q2 (3 NPC stars): {1, 2, 3} = 6 RU total
-  - Q3 (3 NPC stars): {1, 2, 3} = 6 RU total
-  - Q4 (4 NPC stars): {1, 2, 2, 3} = 8 RU total
+- **Total NPC RU**: 32 (average 2 RU per star)
+- **Balanced per quadrant**: Each quadrant has 4 NPC stars with {1, 2, 2, 3} = 8 RU total
 - **Assignment**: RU values shuffled randomly within each quadrant (preserves local variance)
 - The quadrant budgets balance total economic potential across the map.
 
 ### Design Goals
 1. **Fair starting positions** use the same placement rules for both players' home stars.
-2. **Balanced economy**: Quadrants have similar total RU value (6-8 RU per quadrant)
+2. **Balanced economy**: Quadrants have equal total RU value (8 RU per quadrant)
 3. **Strategic variety**: Exact star positions and RU assignments vary by seed
 4. **Contested zones**: Border areas between quadrants create natural battlegrounds
 5. **Replayability**: Trillions of unique map configurations despite balanced structure
@@ -130,9 +126,10 @@ Each turn executes in 5 sequential phases. Players submit orders AFTER seeing re
 
 ### Phase 1 – Fleet Movement
 1. **Hyperspace Survival Roll (ALL-OR-NOTHING)**: Each hyperspace fleet rolls for survival:
-   - **2% chance**: ENTIRE fleet is destroyed (all ships lost)
-   - **98% chance**: Fleet survives intact (0 ships lost)
-   - Implementation: d50 roll of 1 = fleet destroyed, 2-50 = fleet survives
+   - The per-turn destruction chance depends on the journey's total distance (n log n scaling, see §8).
+   - Failed roll: ENTIRE fleet is destroyed (all ships lost)
+   - Passed roll: Fleet survives intact (0 ships lost)
+   - Implementation: a random number in [0, 1) below the per-turn risk = fleet destroyed
    - **IMPORTANT**: This is NOT per-ship attrition. Either the entire fleet is lost or none of it is.
 2. Surviving fleets reduce `dist_remaining` by 1.
 3. Fleets with distance 0 **arrive** and merge with stationed ships at destination.
@@ -259,7 +256,9 @@ Phase 2 (Winner vs NPC):
 - Players receive detailed rebellion reports (outcome, casualties, survivors) in their next turn's observation.
 
 ## 8. Random Events
-- **Hyperspace Loss (Binary Survival):** Each fleet in transit has a 2% chance per turn to be COMPLETELY DESTROYED (all ships lost). If the fleet survives the roll, it continues intact with 0 casualties. This is NOT per-ship attrition.
+- **Hyperspace Loss (Binary Survival):** Each fleet in transit rolls once per turn to be COMPLETELY DESTROYED (all ships lost). If the fleet survives the roll, it continues intact with 0 casualties. This is NOT per-ship attrition. The risk uses n log n scaling, where `distance` is the Chebyshev distance from origin to destination:
+  - Cumulative risk for the journey: `R = min(0.02 × distance × log2(distance), 0.99)`, except `R = 0.02` when `distance = 1`.
+  - Per-turn risk: `p = 1 - (1 - R)^(1/distance)`.
 - **Rebellions:** 50% chance if under-defended.
 
 ## 9. Map Rendering (ASCII)
@@ -314,10 +313,10 @@ Unit tests must verify:
 |-----------|--------|-------------|
 | GRID_X | 12 | Columns |
 | GRID_Y | 10 | Rows |
-| NUM_STARS | 16 | Total stars |
+| NUM_STARS | 18 | Total stars |
 | HOME_RU | 4 | Home Star resource units |
 | NPC_RU_RANGE | [1,3] | NPC resource unit range |
-| HYPERSPACE_LOSS | 0.02 | 2% fleet destruction chance per turn |
+| HYPERSPACE_LOSS_BASE | 0.02 | Base constant of the n log n hyperspace loss formula (§8) |
 | REBELLION_CHANCE | 0.5 | 50% if under-garrisoned |
 | HOME_DISTANCE_RANGE | [0,3] | Allowed Chebyshev distance of each home star from its assigned corner |
 | MOVE_RATE | 1 | Parsecs per turn |
@@ -325,36 +324,18 @@ Unit tests must verify:
 
 ### Hyperspace Loss Design Rationale
 
-The 2% per-turn hyperspace loss rate was chosen to balance several competing objectives:
-
-**Map Utilization**: At 2%, distances up to 8 parsecs remain viable (15% cumulative risk), allowing players to contest central stars and mount long-range strikes. With Chebyshev distance, the maximum corner-to-corner distance is 11 parsecs (down from 20 with Manhattan), making ~25% more of the map strategically accessible.
-
-**Strategic Depth**: Risk is meaningful but not prohibitive, creating interesting risk-reward decisions without invalidating long-range operations.
-
-**Economic Balance**: Expected losses (0.02 × distance × fleet_size) are small enough that offensive operations remain profitable against high-RU targets.
-
-**LLM Reasoning**: The 2% rate produces intuitive approximations ("~2% per parsec") that LLM agents can reason about effectively.
-
-**Gameplay Pacing**: Reduces mid-game stalemates by enabling decisive strikes while still punishing reckless overextension.
+Risk grows faster than distance (n log n), so a long journey is disproportionately riskier than a short one. This encourages waypoint stops and route planning.
 
 **Cumulative fleet loss probability examples**:
-- Distance 3: 5.88% (favorable for expansion)
-- Distance 5: 9.61% (reasonable for contested stars)
-- Distance 8: 14.93% (justifiable for home star strikes)
-- Distance 11: 19.89% (extreme range operations, requires strong strategic justification)
+- Distance 1: 2.00% (single hop)
+- Distance 2: 4.00% (short hop)
+- Distance 3: 9.51% (favorable for expansion)
+- Distance 5: 23.22% (reasonable for contested stars)
+- Distance 8: 48.00% (a heavy gamble)
+- Distance 11: 76.11% (maximum range on this board)
 
 **Mechanical Clarification**:
-The 2% rate applies to the ENTIRE FLEET as a binary survival roll, not to individual ships. A 30-ship fleet traveling distance 5 has:
-- 90.39% probability: arrives with all 30 ships intact
-- 9.61% probability: completely destroyed, 0 ships arrive
-- **Never**: arrives with partial losses (e.g., 27 ships)
-
-The "expected losses" formula (0.02 × distance × fleet_size) is useful for calculating expected value across many engagements, but any single fleet experiences all-or-nothing outcomes. This creates significant variance in long-range operations:
-- Distance 3: 5.88% chance to lose everything
-- Distance 8: 14.93% chance to lose everything
-- Distance 11: 19.89% chance to lose everything
-
-**Strategic Implication**: Long-range strikes have "boom-or-bust" risk profiles. A failed hyperspace roll wastes the entire investment, while success delivers the full force. This differs fundamentally from per-ship attrition, where outcomes converge toward the mean.
+The roll applies to the ENTIRE FLEET as a binary survival roll, not to individual ships. A fleet arrives with all of its ships or none of them, never with partial losses.
 
 ---
 This specification provides all parameters and state models required for a Python implementation of the Space Conquest game engine and deterministic simulation.
