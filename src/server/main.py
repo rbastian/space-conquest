@@ -177,9 +177,13 @@ async def submit_orders(game_id: str, request: SubmitOrdersRequest):
                 for other in session.seats.values():
                     if other.controller is not None and other.pending_orders is None:
                         controller = other.controller
-                        other.pending_orders = list(
-                            await asyncio.to_thread(controller.get_orders, session.game)
-                        )
+                        try:
+                            other.pending_orders = list(
+                                await asyncio.to_thread(controller.get_orders, session.game)
+                            )
+                        except Exception:
+                            seat.pending_orders = None
+                            raise
 
             all_submitted = all(s.pending_orders is not None for s in session.seats.values())
 
