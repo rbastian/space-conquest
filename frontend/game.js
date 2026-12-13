@@ -1057,6 +1057,7 @@ class GameController {
             return;
         }
 
+        const submittedTurn = this.gameState.turn;
         this.addTerminalLine(`SUBMITTING ${this.gameState.orders.length} ORDER(S)...`, 'system');
 
         try {
@@ -1073,6 +1074,10 @@ class GameController {
 
             if (!response.ok) {
                 this.addTerminalLine(`ORDER SUBMISSION ERROR: ${data.detail || response.statusText}`, 'error');
+                return;
+            }
+
+            if (data.status === 'waiting_for_opponent' && this.gameState.turn !== submittedTurn) {
                 return;
             }
 
