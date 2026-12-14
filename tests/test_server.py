@@ -164,21 +164,33 @@ def walk(value):
 
 
 def assert_fogged(match: Match, seat: str, state: dict) -> None:
-    """`state` shows `seat` nothing it has not seen."""
+    """`state` shows `seat` nothing it has not seen.
+
+    A visited star the seat does not control shows everything but its garrison
+    (scon-jsn.1); an unvisited one shows nothing.
+    """
     game = match.session.game
     visited = game.players[seat].visited_stars
     real = {star.id: star for star in game.stars}
+    homes = {player.home_star for player in game.players.values()}
 
     assert {s["id"] for s in state["stars"]} == set(real)
     for star in state["stars"]:
-        if real[star["id"]].owner == seat:
+        actual = real[star["id"]]
+        if actual.owner == seat:
             assert star["owner"] == seat
+        elif star["id"] in visited:
+            assert star["visited"] is True
+            assert star["owner"] == actual.owner
+            assert star["baseRU"] == actual.base_ru
+            assert star["isHome"] is (star["id"] in homes)
+            assert star["ships"] is None, f"{seat} sees the ships at {star['id']}"
         else:
+            assert star["visited"] is False
             assert star["owner"] is None, f"{seat} sees the owner of {star['id']}"
             assert star["ships"] == 0, f"{seat} sees the ships at {star['id']}"
             assert star["baseRU"] == 0, f"{seat} sees the RU of {star['id']}"
-        if star["id"] not in visited:
-            assert star["visited"] is False
+            assert star["isHome"] is False
 
     for entry in walk(state):
         if "distRemaining" in entry:
@@ -483,8 +495,10 @@ def test_ac2_events_and_state_are_filtered_by_player_id(client):
     match = Match(client)
     game = match.session.game
     game.hyperspace_losses_last_turn = [{"owner": s, "ships": 1} for s in SEATS]
-    game.combats_last_turn = [{"star_id": match.home(s)} for s in SEATS]
-    game.rebellions_last_turn = [{"star": match.home(s)} for s in SEATS]
+    game.combats_last_turn = [
+        {"star_id": match.home(s), "attacker": s, "defender": "npc"} for s in SEATS
+    ]
+    game.rebellions_last_turn = [{"star": match.home(s), "owner": s} for s in SEATS]
 
     for seat in SEATS:
         events = match.session.get_last_turn_events(seat)
