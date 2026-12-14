@@ -1,0 +1,349 @@
+"""Headless tournament evaluation harness and paired-seed benchmark CLI."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Literal
+
+from ..players.registry import create_controller, is_human_spec
+from .controller import Controller
+from .game_env import GameEnv
+
+WinnerSlot = Literal["p1", "p2"]
+WinnerSide = Literal["a", "b", "draw"]
+
+
+@dataclass(frozen=True)
+class MatchResult:
+    """Per-game outcome and metrics from a single headless arena game."""
+
+    seed: int
+    p1_spec: str
+    p2_spec: str
+    winner_slot: WinnerSlot | None
+    winner_side: WinnerSide
+    turns: int
+    truncated: bool
+    order_errors_a: int
+    order_errors_b: int
+    usage_a: dict[str, int | float]
+    usage_b: dict[str, int | float]
+
+
+@dataclass(frozen=True)
+class ArenaReport:
+    """Aggregated match statistics across an arena evaluation run."""
+
+    spec_a: str
+    spec_b: str
+    paired: bool
+    max_turns: int
+    total_games: int
+    wins_a: int
+    wins_b: int
+    draws: int
+    win_rate_a: float
+    elo_diff_a: float
+    mean_turns: float
+    truncations: int
+    total_order_errors_a: int
+    total_order_errors_b: int
+    usage_a: dict[str, int | float]
+    usage_b: dict[str, int | float]
+    games: list[MatchResult]
+
+
+def _call_reset(controller: Controller, player_id: str, seed: int) -> None:
+    reset_fn = getattr(controller, "reset", None)
+    if callable(reset_fn):
+        reset_fn(player_id, seed)
+
+
+def _call_close(controller: Controller) -> None:
+    close_fn = getattr(controller, "close", None)
+    if callable(close_fn):
+        close_fn()
+
+
+def _read_usage(controller: Controller) -> dict[str, int | float]:
+    usage_fn = getattr(controller, "usage_stats", None)
+    if not callable(usage_fn):
+        return {}
+    raw = usage_fn()
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(key): value
+        for key, value in raw.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+
+
+def _sum_usage(usages: Iterable[dict[str, int | float]]) -> dict[str, int | float]:
+    totals: dict[str, int | float] = {}
+    for usage in usages:
+        for key, value in usage.items():
+            if key in totals:
+                totals[key] = totals[key] + value
+            else:
+                totals[key] = value
+    return totals
+
+
+def _compute_elo_diff(win_rate_a: float, total_games: int) -> float:
+    if win_rate_a == 0.5:
+        return 0.0
+    if 0.0 < win_rate_a < 1.0:
+        score = win_rate_a
+    else:
+        bound = min(0.01, 0.25 / max(1, total_games))
+        score = bound if win_rate_a <= 0.0 else 1.0 - bound
+    return -400.0 * math.log10(1.0 / score - 1.0) + 0.0
+
+
+def _run_single_match(
+    spec_a: str,
+    spec_b: str,
+    seed: int,
+    a_slot: WinnerSlot,
+    max_turns: int,
+) -> MatchResult:
+    b_slot: WinnerSlot = "p2" if a_slot == "p1" else "p1"
+    p1_spec = spec_a if a_slot == "p1" else spec_b
+    p2_spec = spec_b if a_slot == "p1" else spec_a
+
+    env = GameEnv(max_turns=max_turns, reward_mode="sparse")
+    c_p1 = create_controller(p1_spec, seed=seed)
+    c_p2 = create_controller(p2_spec, seed=seed)
+    controllers: dict[str, Controller] = {"p1": c_p1, "p2": c_p2}
+
+    turns = 0
+    truncated = False
+    order_errors: dict[str, int] = {"p1": 0, "p2": 0}
+    usage_by_slot: dict[str, dict[str, int | float]] = {"p1": {}, "p2": {}}
+
+    try:
+        _call_reset(c_p1, "p1", seed)
+        _call_reset(c_p2, "p2", seed)
+        obs, _ = env.reset(seed=seed)
+
+        while env.agents:
+            orders = {pid: controllers[pid].get_orders(obs[pid]) for pid in env.AGENTS}
+            obs, _rewards, _terminations, truncations, infos = env.step(orders)
+            turns += 1
+            for pid in env.AGENTS:
+                order_errors[pid] += len(infos[pid].get("order_errors", []))
+            if truncations["p1"]:
+                truncated = True
+
+        usage_by_slot["p1"] = _read_usage(c_p1)
+        usage_by_slot["p2"] = _read_usage(c_p2)
+    finally:
+        try:
+            _call_close(c_p1)
+        finally:
+            _call_close(c_p2)
+
+    raw_winner = env.game.winner
+    if raw_winner == "p1" and not truncated:
+        winner_slot: WinnerSlot | None = "p1"
+        winner_side: WinnerSide = "a" if a_slot == "p1" else "b"
+    elif raw_winner == "p2" and not truncated:
+        winner_slot = "p2"
+        winner_side = "a" if a_slot == "p2" else "b"
+    else:
+        winner_slot = None
+        winner_side = "draw"
+
+    return MatchResult(
+        seed=seed,
+        p1_spec=p1_spec,
+        p2_spec=p2_spec,
+        winner_slot=winner_slot,
+        winner_side=winner_side,
+        turns=turns,
+        truncated=truncated,
+        order_errors_a=order_errors[a_slot],
+        order_errors_b=order_errors[b_slot],
+        usage_a=usage_by_slot[a_slot],
+        usage_b=usage_by_slot[b_slot],
+    )
+
+
+def run_arena(
+    spec_a: str,
+    spec_b: str,
+    seeds: Sequence[int],
+    paired: bool = True,
+    max_turns: int = 150,
+) -> ArenaReport:
+    """Run headless matches between `spec_a` and `spec_b` across `seeds`."""
+    if is_human_spec(spec_a) or is_human_spec(spec_b):
+        raise ValueError(
+            "Headless arena does not support interactive 'human' controller specs."
+        )
+    if max_turns < 1:
+        raise ValueError(f"max_turns must be >= 1, got {max_turns}")
+
+    seed_list = [int(s) for s in seeds]
+    if not seed_list:
+        raise ValueError("seeds must contain at least 1 seed.")
+
+    games: list[MatchResult] = []
+    for seed in seed_list:
+        games.append(_run_single_match(spec_a, spec_b, seed, "p1", max_turns))
+        if paired:
+            games.append(_run_single_match(spec_a, spec_b, seed, "p2", max_turns))
+
+    total_games = len(games)
+    wins_a = sum(1 for g in games if g.winner_side == "a")
+    wins_b = sum(1 for g in games if g.winner_side == "b")
+    draws = sum(1 for g in games if g.winner_side == "draw")
+    truncations = sum(1 for g in games if g.truncated)
+    win_rate_a = (wins_a + 0.5 * draws) / total_games
+    elo_diff_a = _compute_elo_diff(win_rate_a, total_games)
+    mean_turns = sum(g.turns for g in games) / total_games
+    total_order_errors_a = sum(g.order_errors_a for g in games)
+    total_order_errors_b = sum(g.order_errors_b for g in games)
+    usage_a = _sum_usage(g.usage_a for g in games)
+    usage_b = _sum_usage(g.usage_b for g in games)
+
+    return ArenaReport(
+        spec_a=spec_a,
+        spec_b=spec_b,
+        paired=paired,
+        max_turns=max_turns,
+        total_games=total_games,
+        wins_a=wins_a,
+        wins_b=wins_b,
+        draws=draws,
+        win_rate_a=win_rate_a,
+        elo_diff_a=elo_diff_a,
+        mean_turns=mean_turns,
+        truncations=truncations,
+        total_order_errors_a=total_order_errors_a,
+        total_order_errors_b=total_order_errors_b,
+        usage_a=usage_a,
+        usage_b=usage_b,
+        games=games,
+    )
+
+
+def _format_usage(usage: dict[str, int | float]) -> str:
+    if not usage:
+        return "-"
+    parts = [
+        f"{k}={v:.4f}" if isinstance(v, float) and not v.is_integer() else f"{k}={v}"
+        for k, v in usage.items()
+    ]
+    return ", ".join(parts)
+
+
+def format_report(report: ArenaReport) -> str:
+    """Render a concise human-readable summary table for `report`."""
+    spec_width = max(len("Spec"), len(report.spec_a), len(report.spec_b))
+    win_rate_b = 1.0 - report.win_rate_a
+
+    lines = [
+        "=== Space Conquest Arena Summary ===",
+        f"Games: {report.total_games} (paired={report.paired}, max_turns={report.max_turns})",
+        "",
+        f"{'Side':<4}  {'Spec':<{spec_width}}  {'Wins':>6}  {'Losses':>6}  {'Draws':>6}  {'Win Rate':>8}  {'Errors':>6}",
+        f"{'----':<4}  {'-' * spec_width}  {'------':>6}  {'------':>6}  {'------':>6}  {'--------':>8}  {'------':>6}",
+        (
+            f"{'A':<4}  {report.spec_a:<{spec_width}}  {report.wins_a:>6}  {report.wins_b:>6}  "
+            f"{report.draws:>6}  {report.win_rate_a * 100:>7.1f}%  {report.total_order_errors_a:>6}"
+        ),
+        (
+            f"{'B':<4}  {report.spec_b:<{spec_width}}  {report.wins_b:>6}  {report.wins_a:>6}  "
+            f"{report.draws:>6}  {win_rate_b * 100:>7.1f}%  {report.total_order_errors_b:>6}"
+        ),
+        "",
+        f"Elo diff (A - B): {report.elo_diff_a:+.1f}",
+        f"Mean turns:       {report.mean_turns:.2f} (truncations: {report.truncations})",
+    ]
+    if report.usage_a or report.usage_b:
+        lines.append(f"Usage A:          {_format_usage(report.usage_a)}")
+        lines.append(f"Usage B:          {_format_usage(report.usage_b)}")
+    return "\n".join(lines)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m src.env.arena",
+        description="Run paired-seed headless Space Conquest matches between two controllers.",
+    )
+    parser.add_argument("--a", required=True, metavar="SPEC", help="Controller spec for side A.")
+    parser.add_argument("--b", required=True, metavar="SPEC", help="Controller spec for side B.")
+    parser.add_argument(
+        "--num-seeds",
+        type=int,
+        default=10,
+        help="Number of seeds to evaluate (default: 10).",
+    )
+    parser.add_argument(
+        "--start-seed",
+        type=int,
+        default=1,
+        help="Starting seed integer (default: 1).",
+    )
+    parser.add_argument(
+        "--paired",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Run 2 seat-swapped games per seed (default: --paired).",
+    )
+    parser.add_argument(
+        "--max-turns",
+        type=int,
+        default=150,
+        help="Maximum turns per game before draw truncation (default: 150).",
+    )
+    parser.add_argument(
+        "--json-out",
+        type=Path,
+        default=None,
+        help="Optional path to write structured JSON ArenaReport.",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entry point for `python -m src.env.arena`."""
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.num_seeds < 1:
+        parser.error(f"--num-seeds must be >= 1, got {args.num_seeds}.")
+    if args.max_turns < 1:
+        parser.error(f"--max-turns must be >= 1, got {args.max_turns}.")
+
+    seeds = range(args.start_seed, args.start_seed + args.num_seeds)
+    try:
+        report = run_arena(
+            args.a,
+            args.b,
+            seeds=seeds,
+            paired=bool(args.paired),
+            max_turns=args.max_turns,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    print(format_report(report))
+
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(asdict(report), indent=2, allow_nan=False) + "\n"
+        args.json_out.write_text(payload, encoding="utf-8")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
