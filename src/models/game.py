@@ -37,19 +37,12 @@ class Game:
         default_factory=list
     )  # Rebellion events from previous turn
     combats_last_turn: list[dict] = field(default_factory=list)  # Combat events from previous turn
-    combats_history: list[list[dict]] = field(
-        default_factory=list
-    )  # Combat history: list of combat lists from last 5 turns (oldest to newest)
     hyperspace_losses_last_turn: list[dict] = field(
         default_factory=list
     )  # Hyperspace loss events from previous turn
     rebellion_explanation_shown: dict[str, bool] = field(
         default_factory=lambda: {"p1": False, "p2": False}
     )  # Track if rebellion explanation has been shown to each player
-    p2_model_id: str | None = None  # Model ID for p2 (for display name generation)
-    agent_memory: dict[str, dict[str, list[dict]]] = field(
-        default_factory=dict
-    )  # Agent memory persistence (per player)
     corner_assignments: dict[str, tuple[int, int]] | None = (
         None  # Player to corner mapping (for replay analysis)
     )

@@ -746,7 +746,6 @@ def run_tui_demo():
         stars=stars,
         players={"p1": p1, "p2": p2},
         fleets=fleets,
-        p2_model_id="test-model",
     )
 
     # Run the TUI (with mouse disabled - we only need keyboard input)
