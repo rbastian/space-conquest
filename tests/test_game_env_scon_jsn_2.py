@@ -49,6 +49,7 @@ from src.models.game import Game
 from src.models.order import Order
 from src.server.main import app, sessions
 from src.server.session import GameSessionManager
+from src.utils import GameRNG
 
 ROOT = Path(__file__).resolve().parents[1]
 SEATS = ("p1", "p2")
@@ -59,8 +60,11 @@ STAT_KEYS = ("ships_produced", "ships_lost_combat", "ships_lost_hyperspace", "sh
 INFO_KEYS = {"turn", "order_errors", *STAT_KEYS}
 
 
-class CalmRNG:
+class CalmRNG(GameRNG):
     """No hyperspace losses and no rebellions, so outcomes can be worked out by hand."""
+
+    def __init__(self):
+        super().__init__(0)
 
     def random(self):
         return 0.999999
