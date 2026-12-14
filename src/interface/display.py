@@ -57,12 +57,12 @@ class DisplayManager:
 
         Args:
             player_id: Internal player ID ("p1" or "p2")
-            game: Current game state (for seed and model ID)
+            game: Current game state (for seed)
 
         Returns:
             Display name for UI presentation
         """
-        return get_player_display_name(player_id, game.seed, game.p2_model_id)
+        return get_player_display_name(player_id, game.seed)
 
     def show_turn_summary(
         self,

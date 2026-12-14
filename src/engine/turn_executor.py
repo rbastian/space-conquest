@@ -151,11 +151,6 @@ class TurnExecutor:
             for event in combat_events
         ]
 
-        # Update combat history (keep last 5 turns)
-        game.combats_history.append(game.combats_last_turn)
-        if len(game.combats_history) > 5:
-            game.combats_history = game.combats_history[-5:]
-
         return game, combat_events
 
     def execute_phase_rebellions(self, game: Game) -> tuple[Game, list[RebellionEvent]]:
