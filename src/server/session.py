@@ -1,17 +1,19 @@
 """Game session management for two-seat gameplay."""
 
 import asyncio
+import inspect
 import logging
 import secrets
 import uuid
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, cast, get_type_hints
 
 from fastapi import WebSocket
 
 from ..engine.map_generator import generate_map
 from ..engine.turn_executor import TurnExecutor
-from ..env.observation import player_participated_in_combat
+from ..env.controller import Controller as ObservationController
+from ..env.observation import PlayerObservation, build_observation, player_participated_in_combat
 from ..models.game import Game
 from ..models.order import Order
 from ..models.star import Star
@@ -21,10 +23,58 @@ logger = logging.getLogger(__name__)
 SEAT_IDS = ("p1", "p2")
 
 
-class Controller(Protocol):
-    """Opponent controller interface matching game.py's get_orders(game) contract."""
+class LegacyController(Protocol):
+    """Legacy opponent controller interface matching game.py's get_orders(game) contract."""
 
     def get_orders(self, game: Game) -> list[Order]: ...
+
+
+Controller = ObservationController | LegacyController
+
+
+def _controller_expects_game(controller: Controller) -> bool:
+    """Return True if `controller.get_orders` expects a legacy `Game` instead of `PlayerObservation`."""
+    method = controller.get_orders
+    try:
+        sig = inspect.signature(method)
+    except (TypeError, ValueError):
+        return False
+
+    positional = [
+        p
+        for p in sig.parameters.values()
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    if not positional:
+        return False
+
+    param = positional[0]
+    ann = param.annotation
+
+    if ann is PlayerObservation:
+        return False
+    if ann is Game:
+        return True
+
+    if isinstance(ann, str):
+        base = ann.rsplit(".", 1)[-1].strip()
+        if base == "PlayerObservation":
+            return False
+        if base == "Game":
+            return True
+
+    if ann is not inspect.Parameter.empty:
+        try:
+            hints = get_type_hints(method)
+            resolved = hints.get(param.name)
+            if resolved is PlayerObservation:
+                return False
+            if resolved is Game:
+                return True
+        except Exception:
+            pass
+
+    return param.name == "game"
 
 
 @dataclass
@@ -233,6 +283,16 @@ class GameSession:
     def parse_orders(self, orders: list[dict]) -> list[Order]:
         """Convert validated API order dicts to Order objects."""
         return [Order(from_star=o["from"], to_star=o["to"], ships=o["ships"]) for o in orders]
+
+    def get_controller_orders(self, player_id: str) -> list[Order]:
+        """Query the controller assigned to `player_id` using an observation or legacy Game."""
+        controller = self.seats[player_id].controller
+        if controller is None:
+            raise RuntimeError(f"Seat {player_id} has no controller")
+        if _controller_expects_game(controller):
+            return list(cast(LegacyController, controller).get_orders(self.game))
+        obs = build_observation(self.game, player_id)
+        return list(cast(ObservationController, controller).get_orders(obs))
 
     async def execute_turn(self) -> None:
         """Execute one complete turn using both seats' pending_orders and clear them."""
