@@ -1,5 +1,7 @@
 """Player observation and environment utilities."""
 
+from .controller import Controller
+from .game_env import GameEnv
 from .observation import (
     ObservedFleet,
     ObservedStar,
@@ -9,6 +11,8 @@ from .observation import (
 )
 
 __all__ = [
+    "Controller",
+    "GameEnv",
     "ObservedFleet",
     "ObservedStar",
     "PlayerObservation",
