@@ -848,7 +848,7 @@ class GameController {
             // Full tactical intel
             const ownerText = star.owner ? `PLAYER ${star.owner}` : 'NEUTRAL';
             content += `<div class="tooltip-row"><span class="tooltip-label">OWNER:</span> ${ownerText}</div>`;
-            content += `<div class="tooltip-row"><span class="tooltip-label">SHIPS:</span> ${star.ships}</div>`;
+            content += `<div class="tooltip-row"><span class="tooltip-label">SHIPS:</span> ${star.ships ?? 'UNKNOWN'}</div>`;
             content += `<div class="tooltip-row"><span class="tooltip-label">PRODUCTION:</span> ${star.baseRU} RU/TURN</div>`;
             content += `<div class="tooltip-row"><span class="tooltip-label">TYPE:</span> ${star.isHome ? 'HOME STAR' : 'STANDARD'}</div>`;
         }

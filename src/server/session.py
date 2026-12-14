@@ -11,6 +11,7 @@ from fastapi import WebSocket
 
 from ..engine.map_generator import generate_map
 from ..engine.turn_executor import TurnExecutor
+from ..env.observation import player_participated_in_combat
 from ..models.game import Game
 from ..models.order import Order
 from ..models.star import Star
@@ -92,11 +93,13 @@ class GameSession:
 
         for star in self.game.stars:
             if star.owner == player_id:
-                controlled_stars.append(self._serialize_star(star, visited=True))
+                controlled_stars.append(self._serialize_star(star, visited=True, show_ships=True))
             elif star.id in player.visited_stars:
-                previously_visited_stars.append(self._serialize_star(star, visited=False))
+                previously_visited_stars.append(
+                    self._serialize_star(star, visited=True, show_ships=False)
+                )
             else:
-                unvisited_stars.append(self._serialize_star(star, visited=False))
+                unvisited_stars.append(self._serialize_star(star, visited=False, show_ships=False))
 
         own_fleets = [
             self._serialize_fleet(fleet) for fleet in self.game.fleets if fleet.owner == player_id
@@ -112,7 +115,7 @@ class GameSession:
             "yourFleets": own_fleets,
         }
 
-    def _serialize_star(self, star: Star, visited: bool = True) -> dict:
+    def _serialize_star(self, star: Star, visited: bool = True, show_ships: bool = True) -> dict:
         """Convert Star to dict for API response with fog-of-war filtering."""
         if not visited:
             return {
@@ -132,6 +135,9 @@ class GameSession:
         is_home = (p1 is not None and star.id == p1.home_star) or (
             p2 is not None and star.id == p2.home_star
         )
+        ships: int | None = None
+        if show_ships:
+            ships = star.stationed_ships.get(star.owner, 0) if star.owner else star.npc_ships
 
         return {
             "id": star.id,
@@ -139,7 +145,7 @@ class GameSession:
             "x": star.x,
             "y": star.y,
             "owner": star.owner,
-            "ships": star.stationed_ships.get(star.owner, 0) if star.owner else star.npc_ships,
+            "ships": ships,
             "baseRU": star.base_ru,
             "isHome": is_home,
             "visited": True,
@@ -159,12 +165,10 @@ class GameSession:
 
     def get_last_turn_events(self, player_id: str) -> dict:
         """Get events from the last turn, filtered for `player_id`'s fog-of-war."""
-        player = self.game.players[player_id]
-
         visible_combats = [
             combat
             for combat in self.game.combats_last_turn
-            if combat.get("star_id") in player.visited_stars
+            if player_participated_in_combat(combat, player_id)
         ]
 
         visible_losses = [
@@ -174,7 +178,7 @@ class GameSession:
         visible_rebellions = [
             rebellion
             for rebellion in self.game.rebellions_last_turn
-            if rebellion.get("star") in player.visited_stars
+            if rebellion.get("owner") == player_id
         ]
 
         return {
