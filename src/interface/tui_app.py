@@ -4,13 +4,17 @@ This module provides a modern Terminal User Interface using the Textual framewor
 It displays the game map, controlled stars, fleets in transit, and handles player input.
 """
 
+from rich.markup import escape
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal
 from textual.widgets import Footer, Header, Input, RichLog, Static
 
+from ..env.observation import build_observation
 from ..models.game import Game
 from ..models.order import Order
+from ..utils.constants import calculate_hyperspace_cumulative_risk
+from ..utils.distance import chebyshev_distance
 from .command_parser import CommandParser, ErrorType, OrderParseError
 from .display import DisplayManager
 from .renderer import MapRenderer
@@ -88,7 +92,7 @@ class TerminalPanel(RichLog):
         Args:
             command: Command string entered by user
         """
-        self.write(f"[bold cyan]>[/bold cyan] {command}")
+        self.write(f"[bold cyan]>[/bold cyan] {escape(command)}")
 
     def show_response(self, message: str, is_error: bool = False) -> None:
         """Show response to a command.
@@ -247,7 +251,7 @@ class SpaceConquestTUI(App):
         self.map_panel = None
         self.stars_table = None
         self.fleets_table = None
-        self.terminal_panel = None
+        self.terminal_panel = TerminalPanel()
         self.display_manager = DisplayManager()
         self.parser = CommandParser()
         self.orders: list[Order] = []
@@ -280,7 +284,6 @@ class SpaceConquestTUI(App):
         terminal_container = Container(id="terminal_container")
         terminal_container.border_title = "Terminal"
         with terminal_container:
-            self.terminal_panel = TerminalPanel()
             yield self.terminal_panel
             with Horizontal(id="input_row"):
                 yield Static(f"{self.player_id}> ", id="prompt_label")
@@ -454,6 +457,20 @@ class SpaceConquestTUI(App):
             self.set_focus_to_input()
             return
 
+        verb, *args = cmd_lower.split()
+        if verb in ("inspect", "i"):
+            if len(args) != 1:
+                terminal.show_response("Usage: inspect <star>", is_error=True)
+            else:
+                self._inspect_star(terminal, args[0].upper())
+            self.set_focus_to_input()
+            return
+
+        if cmd_lower in ("events", "ev"):
+            self._show_events(terminal)
+            self.set_focus_to_input()
+            return
+
         if cmd_lower in ("status", "st"):
             self._show_status_inline(terminal)
             self.set_focus_to_input()
@@ -474,7 +491,7 @@ class SpaceConquestTUI(App):
                 unknown_cmd = cmd_lower.split()[0] if cmd_lower.split() else cmd_lower
                 terminal.show_response(f"Unknown command: '{unknown_cmd}'", is_error=True)
                 terminal.show_info(
-                    "Available commands: move, done, list, clear, help, status, quit"
+                    "Available commands: move, done, list, clear, help, status, inspect, events, quit"
                 )
                 terminal.write("")
                 self.set_focus_to_input()
@@ -507,7 +524,7 @@ class SpaceConquestTUI(App):
             terminal.show_response(f"Error: {message}", is_error=True)
             if e.error_type == ErrorType.UNKNOWN_COMMAND:
                 terminal.show_info(
-                    "Available commands: move, done, list, clear, help, status, quit"
+                    "Available commands: move, done, list, clear, help, status, inspect, events, quit"
                 )
                 terminal.show_info("Example: move 5 ships from A to B")
                 terminal.write("")
@@ -571,6 +588,56 @@ class SpaceConquestTUI(App):
 
         return ""
 
+    def _inspect_star(self, terminal: TerminalPanel, star_id: str) -> None:
+        """Show known star details and routes from nearby controlled stars."""
+        obs = build_observation(self.game, self.player_id)
+        star = next((s for s in obs.stars if s.id == star_id), None)
+        if star is None:
+            terminal.show_response(f"Star {escape(star_id)} not found.", is_error=True)
+            return
+
+        terminal.show_info(f"{star.id} - {star.name} ({star.x}, {star.y})")
+        if star.visited:
+            owners = {"me": "You", "opponent": "Opponent", "npc": "NPC", None: "Unowned"}
+            ships = star.ships if star.owner == "me" else "Unknown"
+            terminal.show_info(f"Owner: {owners[star.owner]}  RU: {star.base_ru}  Ships: {ships}")
+            if star.is_home:
+                terminal.show_info("Home Star")
+        else:
+            terminal.show_info("Status: Unvisited (RU/Owner/Ships unknown)")
+
+        routes = sorted(
+            (chebyshev_distance(origin.x, origin.y, star.x, star.y), origin.id)
+            for origin in obs.stars
+            if origin.owner == "me" and origin.id != star.id
+        )
+        for distance, origin_id in routes[:3]:
+            risk = calculate_hyperspace_cumulative_risk(distance)
+            terminal.show_info(f"From {origin_id}: dist {distance} ({risk:.0%} risk)")
+        terminal.write("")
+
+    def _show_events(self, terminal: TerminalPanel) -> None:
+        """Replay last turn's events visible to this player."""
+        obs = build_observation(self.game, self.player_id)
+        lines = []
+        for combat in obs.combats_last_turn:
+            outcome = f"{combat['winner']} won" if combat["winner"] else "tie"
+            lines.append(
+                f"Combat at {combat['star_name']}: {outcome}, "
+                f"attacker lost {combat['attacker_losses']}, defender lost {combat['defender_losses']}"
+            )
+        for loss in obs.hyperspace_losses_last_turn:
+            lines.append(
+                f"Hyperspace loss: {loss['ships']} ships from {loss['origin']} to {loss['dest']}"
+            )
+        for rebellion in obs.rebellions_last_turn:
+            lines.append(f"Rebellion at {rebellion['star_name']}: {rebellion['outcome']}")
+        for error in obs.order_errors:
+            lines.append(f"Order error: {error}")
+        for line in lines or ["No events last turn."]:
+            terminal.show_info(escape(line))
+        terminal.write("")
+
     def _show_help_inline(self, terminal: TerminalPanel) -> None:
         """Show help in terminal.
 
@@ -597,6 +664,12 @@ class SpaceConquestTUI(App):
         terminal.show_info("[bold]Other commands:[/bold]")
         terminal.show_info(
             "  [cyan]status[/cyan]                               - Show current game status"
+        )
+        terminal.show_info(
+            "  [cyan]inspect <star> (i)[/cyan]                   - Show star intel and route risks"
+        )
+        terminal.show_info(
+            "  [cyan]events (ev)[/cyan]                          - Replay last turn's events"
         )
         terminal.show_info("  [cyan]quit[/cyan]                                 - Exit the game")
         terminal.write("")
