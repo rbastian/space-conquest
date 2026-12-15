@@ -368,6 +368,7 @@ class GreedyExpansionBot:
     ) -> None:
         """Assign low-risk probes and capture forces to unvisited/NPC/empty stars."""
         targets: list[tuple[ObservedStar, int, int, float]] = []
+        any_expansion_in_flight = False
         for star in obs.stars:
             if star.owner == "me":
                 continue
@@ -375,10 +376,11 @@ class GreedyExpansionBot:
             if spec is None:
                 continue
             min_need, ideal_need, exp_ru = spec
-            # Do not redundantly flood targets that already have enough ships en route.
-            if not star.visited and inbound.get(star.id, 0) >= min_need:
-                continue
-            if star.visited and inbound.get(star.id, 0) >= min_need:
+            # Fully covered targets still count toward the long-hop fallback guard.
+            inbound_ships = inbound.get(star.id, 0)
+            if inbound_ships > 0:
+                any_expansion_in_flight = True
+            if inbound_ships >= min_need:
                 continue
             targets.append((star, min_need, ideal_need, exp_ru))
 
@@ -438,7 +440,6 @@ class GreedyExpansionBot:
 
         # Fallback: if no low-risk expansion target was reachable and no expansion fleet is in
         # flight across a wide map gap, allow a single lowest-risk bridge hop.
-        any_expansion_in_flight = any(inbound.get(t.id, 0) > 0 for t, _, _, _ in targets)
         if not assigned_ids and not any_expansion_in_flight:
             choice = pick_best(allow_long_hops=True)
             if choice is not None:
