@@ -7,11 +7,15 @@ each other's home stars through fleet management and combat.
 
 import argparse
 import sys
+from contextlib import nullcontext
+from pathlib import Path
+from uuid import uuid4
 
 from src.engine.map_generator import generate_map
 from src.engine.turn_executor import TurnExecutor
 from src.env.controller import Controller
-from src.env.observation import build_observation
+from src.env.observation import PlayerObservation, build_observation
+from src.env.trajectory import TrajectoryLogger, final_stats, turn_meta
 from src.interface.display import DisplayManager
 from src.interface.human_player import HumanPlayer
 from src.models.game import Game
@@ -43,18 +47,28 @@ class ControllerAdapter:
         if callable(close_fn):
             close_fn()
 
-    def get_orders(self, game: Game) -> list[Order]:
+    def get_orders(self, game: Game, obs: PlayerObservation | None = None) -> list[Order]:
         """Build a fog-filtered observation for this seat and query the controller."""
         if not self._reset_done:
             self.reset(game.seed)
-        obs = build_observation(game, self.player_id)
+        if obs is None:
+            obs = build_observation(game, self.player_id)
         return self.controller.get_orders(obs)
 
 
 class GameOrchestrator:
     """Manages turn loop and player coordination."""
 
-    def __init__(self, game: Game, p1_controller, p2_controller, use_tui: bool = False):
+    def __init__(
+        self,
+        game: Game,
+        p1_controller,
+        p2_controller,
+        use_tui: bool = False,
+        *,
+        trajectory_path: Path | None = None,
+        controller_specs: dict[str, str] | None = None,
+    ):
         """Initialize game orchestrator.
 
         Args:
@@ -63,6 +77,8 @@ class GameOrchestrator:
             p2_controller: Controller for player 2 (HumanPlayer or TUIPlayer)
             use_tui: If True, skip welcome message (TUI shows its own)
         """
+        self.trajectory_path = trajectory_path
+        self.controller_specs = controller_specs or {"p1": "human", "p2": "human"}
         self.game = game
         self.players = {"p1": p1_controller, "p2": p2_controller}
         self.turn_executor = TurnExecutor()
@@ -92,27 +108,9 @@ class GameOrchestrator:
                 input("Press Enter to start the game...")
 
         try:
-            while not self.game.winner:
-                # Pre-turn: movement, combat, rebellions (BEFORE player sees state)
-                self._execute_pre_turn_logic()
-
-                if self.game.winner:
-                    self._show_victory()
-                    break
-
-                if self.game.turn > MAX_TURNS:
-                    print(f"\nTurn cap ({MAX_TURNS}) reached without a winner.")
-                    break
-
-                # Order collection: players see state and give orders
-                orders = self._collect_player_orders()
-
-                # Post-turn: process orders, production
-                self._execute_post_turn_logic(orders)
-
-                # Show turn comparison after post-turn logic completes
-                self.display.show_turn_comparison(self.game)
-
+            logger = TrajectoryLogger(self.trajectory_path) if self.trajectory_path else None
+            with logger or nullcontext() as log:
+                self._run_turns(log)
         except KeyboardInterrupt:
             print("\n\nGame interrupted by user. Exiting...")
             sys.exit(0)
@@ -122,6 +120,69 @@ class GameOrchestrator:
                     player.close()
 
         return self.game
+
+    def _run_turns(self, log: TrajectoryLogger | None) -> None:
+        turns = 0
+        if log:
+            game_id = uuid4().hex
+            log.log_match_start(
+                game_id,
+                self.game.seed,
+                self.game.home_placement,
+                MAX_TURNS,
+                "sparse",
+                self.controller_specs,
+            )
+
+        initial_winner = self.game.winner
+        if initial_winner is None:
+            self._execute_pre_turn_logic()
+        while not self.game.winner and self.game.turn <= MAX_TURNS:
+            observations = {}
+            if log:
+                log.log_ground_truth(game_id, self.game)
+                observations = {pid: build_observation(self.game, pid) for pid in self.players}
+
+            orders = self._collect_player_orders(observations)
+            self._execute_post_turn_logic(orders)
+            turns += 1
+            self.display.show_turn_comparison(self.game)
+
+            # Movement and combat determine the outcome of the submitted orders.
+            if not self.game.winner:
+                self._execute_pre_turn_logic()
+            if log:
+                winner = self.game.winner
+                for pid, obs in observations.items():
+                    seat = self.players[pid]
+                    controller = seat.controller if isinstance(seat, ControllerAdapter) else seat
+                    reward = 0.0
+                    if winner in self.players:
+                        reward = 1.0 if winner == pid else -1.0
+                    log.log_step(
+                        game_id,
+                        obs.turn,
+                        pid,
+                        self.controller_specs[pid],
+                        obs,
+                        orders[pid],
+                        self.game.order_errors.get(pid, []),
+                        reward,
+                        terminated=winner is not None,
+                        truncated=winner is None and self.game.turn > MAX_TURNS,
+                        meta=turn_meta(controller),
+                    )
+
+        if log:
+            log.log_match_end(
+                game_id, self.game.winner, turns, self.game.winner is None, final_stats(self.game)
+            )
+        if initial_winner is not None:
+            return
+        if self.game.winner:
+            self._show_victory()
+        else:
+            print(f"\nTurn cap ({MAX_TURNS}) reached without a winner.")
 
     def _execute_pre_turn_logic(self):
         """Execute pre-turn game logic (movement, combat, rebellions, victory check).
@@ -145,7 +206,9 @@ class GameOrchestrator:
             print("Game cannot continue. Exiting...")
             sys.exit(1)
 
-    def _collect_player_orders(self) -> dict[str, list[Order]]:
+    def _collect_player_orders(
+        self, observations: dict[str, PlayerObservation]
+    ) -> dict[str, list[Order]]:
         """Collect orders from both players.
 
         Returns:
@@ -154,7 +217,10 @@ class GameOrchestrator:
         orders = {}
         for pid, controller in self.players.items():
             try:
-                orders[pid] = controller.get_orders(self.game)
+                if isinstance(controller, ControllerAdapter) and pid in observations:
+                    orders[pid] = controller.get_orders(self.game, observations[pid])
+                else:
+                    orders[pid] = controller.get_orders(self.game)
             except KeyboardInterrupt:
                 raise  # Re-raise to be caught by outer try/except
             except Exception as e:
@@ -274,6 +340,9 @@ Examples:
         help="Use terminal user interface (TUI) for human players instead of basic text mode",
     )
 
+    parser.add_argument(
+        "--log-trajectory", type=Path, metavar="PATH", help="Append match records to a JSONL file."
+    )
     args = parser.parse_args()
 
     if args.tui and not is_human_spec(args.p1) and not is_human_spec(args.p2):
@@ -309,7 +378,14 @@ Examples:
             player.reset(game.seed)
 
     # Run game
-    orchestrator = GameOrchestrator(game, p1, p2, use_tui=args.tui)
+    orchestrator = GameOrchestrator(
+        game,
+        p1,
+        p2,
+        use_tui=args.tui,
+        trajectory_path=args.log_trajectory,
+        controller_specs={"p1": args.p1, "p2": args.p2},
+    )
     final_game = orchestrator.run()
 
     # Save if requested

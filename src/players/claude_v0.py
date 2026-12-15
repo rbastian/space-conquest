@@ -145,6 +145,7 @@ class ClaudeV0Player:
         self._cache_creation_input_tokens: int = 0
         self._cache_read_input_tokens: int = 0
         self._output_tokens: int = 0
+        self._usage_before_turn = self.usage_stats()
 
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         """Clear turn-to-turn scratchpad memory for a fresh match."""
@@ -162,6 +163,15 @@ class ClaudeV0Player:
             "output_tokens": self._output_tokens,
         }
 
+    def last_turn_meta(self) -> dict[str, Any]:
+        """Return the current memory and token totals across this turn's calls."""
+        tokens = {
+            key: total - self._usage_before_turn[key]
+            for key, total in self.usage_stats().items()
+            if key.endswith("_tokens")
+        }
+        return {"scratchpad": self.scratchpad, **tokens}
+
     def _record_usage(self, usage_obj: Any) -> None:
         if usage_obj is None:
             return
@@ -174,6 +184,7 @@ class ClaudeV0Player:
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         """Request one turn of orders from Claude using only `obs` and `scratchpad`."""
+        self._usage_before_turn = self.usage_stats()
         prior_notes = self.scratchpad[: self.max_scratchpad_chars]
         obs_json = json.dumps(observation_to_dict(obs), separators=(",", ":"))
         user_content = f"Scratchpad:\n{prior_notes}\n\nObservation:\n{obs_json}"

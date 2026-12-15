@@ -39,6 +39,7 @@ KEPT_FLAGS = {
     "--p1",
     "--p2",
     "--home-placement",
+    "--log-trajectory",
 }
 
 REMOVED_FLAGS = [
