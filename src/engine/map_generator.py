@@ -3,6 +3,7 @@
 from typing import TypedDict
 
 from ..models import Game, Player, Star
+from ..models.game import HomePlacement
 from ..models.star import Quadrant
 from ..utils import (
     GRID_X,
@@ -10,6 +11,8 @@ from ..utils import (
     HOME_RU,
     GameRNG,
 )
+from ..utils.constants import RANDOM_HOME_MIN_DISTANCE
+from ..utils.distance import chebyshev_distance
 
 
 class QuadrantConfig(TypedDict):
@@ -93,59 +96,35 @@ def _get_quadrant_from_coords(x: int, y: int) -> Quadrant:
         return Quadrant.SOUTHEAST
 
 
-def generate_map(seed: int) -> Game:
+def generate_map(seed: int, home_placement: HomePlacement = "corners") -> Game:
     """Generate a balanced game map with quadrant-based star distribution.
-
-    Algorithm:
-    1. Place 2 home stars (0-3 parsecs from corners, using Chebyshev distance)
-    2. Randomly assign which player gets which corner (deterministic based on seed)
-    3. Place 16 NPC stars using balanced quadrant distribution:
-       - Northwest: 4 NPC stars with RU {1,2,2,3} = 8 RU
-       - Northeast: 4 NPC stars with RU {1,2,2,3} = 8 RU
-       - Southwest: 4 NPC stars with RU {1,2,2,3} = 8 RU
-       - Southeast: 4 NPC stars with RU {1,2,2,3} = 8 RU
-    4. Shuffle star IDs (A-S) and assign to stars in generation order
-    5. Assign star names deterministically based on star ID
-    6. Initialize NPC ships = base_ru for each NPC star
-    7. Create initial player objects with fog-of-war
 
     Args:
         seed: RNG seed for deterministic map generation
-
-    Returns:
-        Game object with initialized map and players
+        home_placement: Opposite corner regions or random cells at least 6 parsecs apart.
     """
     rng = GameRNG(seed)
-
-    # Track occupied cells to avoid collisions
     occupied_cells: set[tuple[int, int]] = set()
 
-    # Define the two corners
-    corner_a = (0, 0)  # Upper-left
-    corner_b = (GRID_X - 1, GRID_Y - 1)  # Lower-right
-
-    # Randomly assign which player gets which corner (deterministic based on seed)
-    # 0 = p1 gets corner_a, p2 gets corner_b
-    # 1 = p1 gets corner_b, p2 gets corner_a
-    corner_assignment = rng.randint(0, 1)
-
-    if corner_assignment == 0:
-        p1_corner = corner_a
-        p2_corner = corner_b
+    if home_placement == "corners":
+        # Preserve the classic assignment draw and the order of both home draws.
+        p1_corner, p2_corner = (0, 0), (GRID_X - 1, GRID_Y - 1)
+        if rng.randint(0, 1):
+            p1_corner, p2_corner = p2_corner, p1_corner
+        corner_assignments = {"p1": p1_corner, "p2": p2_corner}
+        p1_home = _place_home_star_in_corner(rng, p1_corner, 3, occupied_cells)
+        occupied_cells.add(p1_home)
+        p2_home = _place_home_star_in_corner(rng, p2_corner, 3, occupied_cells)
+    elif home_placement == "random":
+        corner_assignments = None
+        cells = [(x, y) for x in range(GRID_X) for y in range(GRID_Y)]
+        p1_home = rng.choice(cells)
+        p2_home = rng.choice(
+            [cell for cell in cells if chebyshev_distance(*p1_home, *cell) >= RANDOM_HOME_MIN_DISTANCE]
+        )
     else:
-        p1_corner = corner_b
-        p2_corner = corner_a
-
-    # Place home stars at assigned corners
-    p1_home = _place_home_star_in_corner(
-        rng, corner=p1_corner, max_dist=3, occupied_cells=occupied_cells
-    )
-    occupied_cells.add(p1_home)
-
-    p2_home = _place_home_star_in_corner(
-        rng, corner=p2_corner, max_dist=3, occupied_cells=occupied_cells
-    )
-    occupied_cells.add(p2_home)
+        raise ValueError(f"Invalid home_placement: {home_placement!r}")
+    occupied_cells.update((p1_home, p2_home))
 
     # Generate NPC stars by quadrant with balanced RU distribution
     npc_stars: list[dict] = []
@@ -249,7 +228,8 @@ def generate_map(seed: int) -> Game:
         winner=None,
         turn_history=[],
         fleet_counter={"p1": 0, "p2": 0},
-        corner_assignments={"p1": p1_corner, "p2": p2_corner},
+        corner_assignments=corner_assignments,
+        home_placement=home_placement,
     )
 
     return game

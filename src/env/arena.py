@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+from ..models.game import HomePlacement
 from ..players.registry import create_controller, is_human_spec
 from .controller import Controller
 from .game_env import GameEnv
@@ -112,12 +113,13 @@ def _run_single_match(
     seed: int,
     a_slot: WinnerSlot,
     max_turns: int,
+    home_placement: HomePlacement,
 ) -> MatchResult:
     b_slot: WinnerSlot = "p2" if a_slot == "p1" else "p1"
     p1_spec = spec_a if a_slot == "p1" else spec_b
     p2_spec = spec_b if a_slot == "p1" else spec_a
 
-    env = GameEnv(max_turns=max_turns, reward_mode="sparse")
+    env = GameEnv(max_turns=max_turns, reward_mode="sparse", home_placement=home_placement)
     c_p1 = create_controller(p1_spec, seed=seed)
     c_p2 = create_controller(p2_spec, seed=seed)
     controllers: dict[str, Controller] = {"p1": c_p1, "p2": c_p2}
@@ -181,6 +183,7 @@ def run_arena(
     seeds: Sequence[int],
     paired: bool = True,
     max_turns: int = 150,
+    home_placement: HomePlacement = "corners",
 ) -> ArenaReport:
     """Run headless matches between `spec_a` and `spec_b` across `seeds`."""
     if is_human_spec(spec_a) or is_human_spec(spec_b):
@@ -196,9 +199,9 @@ def run_arena(
 
     games: list[MatchResult] = []
     for seed in seed_list:
-        games.append(_run_single_match(spec_a, spec_b, seed, "p1", max_turns))
+        games.append(_run_single_match(spec_a, spec_b, seed, "p1", max_turns, home_placement))
         if paired:
-            games.append(_run_single_match(spec_a, spec_b, seed, "p2", max_turns))
+            games.append(_run_single_match(spec_a, spec_b, seed, "p2", max_turns, home_placement))
 
     total_games = len(games)
     wins_a = sum(1 for g in games if g.winner_side == "a")
@@ -293,6 +296,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Starting seed integer (default: 1).",
     )
     parser.add_argument(
+        "--home-placement",
+        choices=("corners", "random"),
+        default="corners",
+        help="Place homes near opposite corners (default) or randomly at least 6 parsecs apart.",
+    )
+    parser.add_argument(
         "--paired",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -331,6 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             seeds=seeds,
             paired=bool(args.paired),
             max_turns=args.max_turns,
+            home_placement=args.home_placement,
         )
     except ValueError as exc:
         parser.error(str(exc))

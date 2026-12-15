@@ -51,6 +51,7 @@ class PlayerObservation:
     rebellions_last_turn: list[dict[str, Any]]
     hyperspace_losses_last_turn: list[dict[str, Any]]
     order_errors: list[str]
+    home_placement: str = "corners"
 
 
 def _observe_star(
@@ -167,6 +168,7 @@ def build_observation(game: Game, player_id: str) -> PlayerObservation:
         turn=game.turn,
         player_id=player_id,
         home_star=player.home_star,
+        home_placement=game.home_placement,
         winner=game.winner,
         stars=stars,
         fleets=fleets,
@@ -183,6 +185,7 @@ def observation_to_dict(obs: PlayerObservation) -> dict[str, Any]:
         "turn": obs.turn,
         "player_id": obs.player_id,
         "home_star": obs.home_star,
+        "home_placement": obs.home_placement,
         "winner": obs.winner,
         "stars": [asdict(star) for star in obs.stars],
         "fleets": [asdict(fleet) for fleet in obs.fleets],

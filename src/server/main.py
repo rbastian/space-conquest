@@ -103,8 +103,9 @@ async def create_game(
 ):
     """Create a new two-seat game and return join tokens/URLs for p1 and p2."""
     try:
-        seed = request.seed if request else None
-        opponent = request.opponent if request else "human"
+        request = request or CreateGameRequest()
+        seed = request.seed
+        opponent = request.opponent
         actual_seed = seed if seed is not None else (uuid.uuid4().int % (2**32))
 
         p2_controller = None
@@ -114,7 +115,9 @@ async def create_game(
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e)) from e
 
-        session = await sessions.create_session(seed=actual_seed)
+        session = await sessions.create_session(
+            seed=actual_seed, home_placement=request.home_placement
+        )
         if p2_controller is not None:
             session.seats["p2"].controller = p2_controller
             reset_fn = getattr(p2_controller, "reset", None)

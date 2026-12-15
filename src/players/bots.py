@@ -12,6 +12,7 @@ from ..utils.constants import (
     GRID_Y,
     HOME_RU,
     NPC_RU_RANGE,
+    RANDOM_HOME_MIN_DISTANCE,
     calculate_hyperspace_cumulative_risk,
 )
 from ..utils.distance import chebyshev_distance
@@ -66,10 +67,23 @@ class GreedyExpansionBot:
             inbound[target_id] = inbound.get(target_id, 0) + count
             orders.append(Order(from_star=origin_id, to_star=target_id, ships=count))
 
-        my_corner, opp_corner = self._infer_corners(obs, stars_by_id)
-        my_half_explored = all(
-            star.visited for star in obs.stars if self._in_my_half(star, my_corner, opp_corner)
-        )
+        if obs.home_placement == "random":
+            home = stars_by_id[obs.home_star]
+            candidates = {
+                s.id for s in obs.stars
+                if not s.visited
+                and chebyshev_distance(home.x, home.y, s.x, s.y) >= RANDOM_HOME_MIN_DISTANCE
+            }
+            # Equal priority for all legal homes. Other stars get no scouting bonus.
+            home_rank = {s.id: 0 if s.id in candidates else GRID_X for s in obs.stars}
+            scout_homes = True
+        else:
+            my_corner, opp_corner = self._infer_corners(obs, stars_by_id)
+            scout_homes = all(
+                star.visited for star in obs.stars if self._in_my_half(star, my_corner, opp_corner)
+            )
+            home_rank = {s.id: chebyshev_distance(s.x, s.y, *opp_corner) for s in obs.stars}
+            candidates = {s.id for s in obs.stars if not s.visited}
 
         enemy_home = next(
             (s for s in obs.stars if s.visited and s.owner == "opponent" and s.is_home),
@@ -126,19 +140,19 @@ class GreedyExpansionBot:
                     else:
                         emit(cand.id, enemy_home.id, avail)
 
-        # 2. If our half is explored and enemy home is still hidden, scout toward opposite corner.
-        if enemy_home is None and my_half_explored:
-            unvisited_corner = sorted(
-                (s for s in obs.stars if not s.visited and inbound.get(s.id, 0) == 0),
+        # 2. Probe likely enemy homes while the enemy home is hidden.
+        if enemy_home is None and scout_homes:
+            scout_targets = sorted(
+                (s for s in obs.stars if s.id in candidates and inbound.get(s.id, 0) == 0),
                 key=lambda s: (
-                    chebyshev_distance(s.x, s.y, *opp_corner),
+                    home_rank[s.id],
                     min(chebyshev_distance(m.x, m.y, s.x, s.y) for m in my_stars),
-                    s.id,
+                    s.id if obs.home_placement == "corners" else "",
                 ),
             )
             probe_min = NPC_RU_RANGE[1] + 1  # 4 ships
             probe_ideal = NPC_RU_RANGE[1] + 2  # 5 ships
-            for target in unvisited_corner[:2]:
+            for target in scout_targets[:2]:
                 low_risk_origins = [
                     m
                     for m in my_stars
@@ -165,8 +179,8 @@ class GreedyExpansionBot:
             enemy_home=enemy_home,
             staging_star=staging_star,
             min_enemy_home_dist=min_enemy_home_dist,
-            my_half_explored=my_half_explored,
-            opp_corner=opp_corner,
+            scout_homes=scout_homes,
+            home_rank=home_rank,
         )
 
         # 4. Capture nearby non-home opponent stars when surplus comfortably suffices.
@@ -175,7 +189,7 @@ class GreedyExpansionBot:
             key=lambda s: (
                 chebyshev_distance(s.x, s.y, enemy_home.x, enemy_home.y)
                 if enemy_home is not None
-                else chebyshev_distance(s.x, s.y, *opp_corner),
+                else home_rank[s.id],
                 s.id,
             ),
         )
@@ -217,8 +231,8 @@ class GreedyExpansionBot:
                 enemy_home=enemy_home,
                 staging_star=staging_star,
                 opp_non_home=opp_non_home,
-                my_half_explored=my_half_explored,
-                opp_corner=opp_corner,
+                scout_homes=scout_homes,
+                home_rank=home_rank,
             )
             if goal_star is not None:
                 next_hop = self._compute_waypoint_next_hops(my_stars, goal_star)
@@ -364,8 +378,8 @@ class GreedyExpansionBot:
         enemy_home: ObservedStar | None,
         staging_star: ObservedStar | None,
         min_enemy_home_dist: int,
-        my_half_explored: bool,
-        opp_corner: tuple[int, int],
+        scout_homes: bool,
+        home_rank: dict[str, int],
     ) -> None:
         """Assign low-risk probes and capture forces to unvisited/NPC/empty stars."""
         targets: list[tuple[ObservedStar, int, int, float]] = []
@@ -420,9 +434,8 @@ class GreedyExpansionBot:
                         )
                         if target_to_eh < min_enemy_home_dist:
                             bonus += 3.0
-                    elif my_half_explored and not target.visited:
-                        corner_d = chebyshev_distance(target.x, target.y, *opp_corner)
-                        bonus += 0.25 * max(0, 12 - corner_d)
+                    elif scout_homes and not target.visited:
+                        bonus += 0.25 * max(0, GRID_X - home_rank[target.id])
 
                     score = effective_dist - bonus
                     if score < best_score:
@@ -456,8 +469,8 @@ class GreedyExpansionBot:
         enemy_home: ObservedStar | None,
         staging_star: ObservedStar | None,
         opp_non_home: list[ObservedStar],
-        my_half_explored: bool,
-        opp_corner: tuple[int, int],
+        scout_homes: bool,
+        home_rank: dict[str, int],
     ) -> ObservedStar | None:
         if enemy_home is not None and staging_star is not None:
             return staging_star
@@ -472,17 +485,17 @@ class GreedyExpansionBot:
         unvisited = [s for s in obs.stars if not s.visited]
         if unvisited:
             uncovered = [s for s in unvisited if inbound.get(s.id, 0) == 0] or unvisited
-            if my_half_explored:
+            if scout_homes:
                 focus = min(
                     uncovered,
-                    key=lambda s: (chebyshev_distance(s.x, s.y, *opp_corner), s.id),
+                    key=lambda s: (home_rank[s.id], s.id),
                 )
             else:
                 focus = min(
                     uncovered,
                     key=lambda s: (
                         min(chebyshev_distance(m.x, m.y, s.x, s.y) for m in my_stars),
-                        chebyshev_distance(s.x, s.y, *opp_corner),
+                        home_rank[s.id],
                         s.id,
                     ),
                 )
@@ -495,7 +508,7 @@ class GreedyExpansionBot:
         if other_targets:
             focus = min(
                 other_targets,
-                key=lambda s: (chebyshev_distance(s.x, s.y, *opp_corner), s.id),
+                key=lambda s: (home_rank[s.id], s.id),
             )
             return min(
                 my_stars,
@@ -504,7 +517,7 @@ class GreedyExpansionBot:
 
         return min(
             my_stars,
-            key=lambda s: (chebyshev_distance(s.x, s.y, *opp_corner), s.id),
+            key=lambda s: (home_rank[s.id], s.id),
         )
 
     @staticmethod

@@ -17,6 +17,7 @@ HYPERSPACE_LOSS_PROB = HYPERSPACE_LOSS_BASE  # Kept for backward compatibility
 REBELLION_PROB = 0.5  # 50% if under-garrisoned (d6 roll of 4-6)
 
 # Map generation
+RANDOM_HOME_MIN_DISTANCE = 6
 HOME_DISTANCE_RANGE = (
     0,
     3,

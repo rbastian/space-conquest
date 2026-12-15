@@ -250,6 +250,12 @@ Examples:
         help="Controller spec for player 2 (default: human)",
     )
     parser.add_argument(
+        "--home-placement",
+        choices=("corners", "random"),
+        default="corners",
+        help="Place homes near opposite corners (default) or randomly at least 6 parsecs apart.",
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         default=42,
@@ -295,7 +301,7 @@ Examples:
         p1 = _build_seat("p1", args.p1, args.seed, args.tui)
         p2 = _build_seat("p2", args.p2, args.seed, args.tui)
         print(f"Generating new map with seed {args.seed}...")
-        game = generate_map(args.seed)
+        game = generate_map(args.seed, home_placement=args.home_placement)
         print("Map generated successfully!")
 
     for player in (p1, p2):

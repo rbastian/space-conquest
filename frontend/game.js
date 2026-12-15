@@ -199,6 +199,7 @@ class GameController {
             const opponentSelect = document.getElementById('opponent-select');
             const opponent = (opponentSelect && opponentSelect.value) ? opponentSelect.value : 'human';
             const config = {
+                home_placement: document.getElementById('home-placement-select').value,
                 seed: seedInput.value ? parseInt(seedInput.value, 10) : null,
                 opponent
             };
@@ -254,6 +255,7 @@ class GameController {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                    home_placement: config.home_placement ?? 'corners',
                     seed: config.seed ?? null,
                     opponent
                 })
