@@ -20,6 +20,9 @@ mode = "local"
 [slots]
 coder = 2
 
+[schedule]
+providers = ["claude", "codex"]
+
 # Routing by difficulty. Uncomment to change a default.
 # [routing.trivial.coder]
 # engine = "claude-local"
