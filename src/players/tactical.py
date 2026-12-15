@@ -10,6 +10,7 @@ from ..env.observation import ObservedStar, PlayerObservation
 from ..utils.constants import (
     GRID_X,
     GRID_Y,
+    RANDOM_HOME_MIN_DISTANCE,
     calculate_hyperspace_cumulative_risk,
 )
 from ..utils.distance import chebyshev_distance
@@ -333,14 +334,19 @@ def compute_tactical_summary(obs: PlayerObservation) -> dict[str, Any]:
     expansion_scored.sort(key=lambda item: item[:2])
     expansion_candidates = [item[2] for item in expansion_scored]
 
-    opp_corner = _infer_opposite_corner(obs, stars_by_id)
+    opp_corner = _infer_opposite_corner(obs, stars_by_id) if obs.home_placement == "corners" else None
     home_cand_scored: list[tuple[int, int, str, dict[str, Any]]] = []
     for star in unvisited:
-        corner_dist = chebyshev_distance(star.x, star.y, *opp_corner)
+        if opp_corner is None:
+            if home_anchor is None or star_distance(home_anchor, star) < RANDOM_HOME_MIN_DISTANCE:
+                continue
+            corner_dist = None
+        else:
+            corner_dist = chebyshev_distance(star.x, star.y, *opp_corner)
         dist, nearest_id = _nearest_anchor_distance(star, anchors)
         home_cand_scored.append(
             (
-                corner_dist,
+                corner_dist or 0,
                 dist,
                 star.id,
                 {
