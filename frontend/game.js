@@ -148,6 +148,37 @@ class GameController {
             this.initConfigModalHandlers();
             this.configHandlersInitialized = true;
         }
+
+        this.loadOpponents();
+    }
+
+    async loadOpponents() {
+        const select = document.getElementById('opponent-select');
+        if (!select) return;
+
+        try {
+            const response = await fetch(`${this.apiBase}/opponents`);
+            if (!response || !response.ok) return;
+
+            const opponents = await response.json();
+            if (!Array.isArray(opponents) || opponents.length === 0) return;
+
+            select.innerHTML = '';
+            for (const item of opponents) {
+                const option = document.createElement('option');
+                option.value = item.id;
+                option.textContent = item.available
+                    ? item.label
+                    : `${item.label} (requires ANTHROPIC_API_KEY)`;
+                option.disabled = !item.available;
+                select.appendChild(option);
+            }
+
+            const firstAvailable = opponents.find((item) => item.available) || opponents[0];
+            select.value = firstAvailable.id;
+        } catch (error) {
+            console.warn('Failed to load opponents:', error);
+        }
     }
 
     hideConfigModal() {
@@ -165,8 +196,11 @@ class GameController {
         // Start game button
         document.getElementById('startGameBtn').addEventListener('click', async () => {
             const seedInput = document.getElementById('seedInput');
+            const opponentSelect = document.getElementById('opponent-select');
+            const opponent = (opponentSelect && opponentSelect.value) ? opponentSelect.value : 'human';
             const config = {
-                seed: seedInput.value ? parseInt(seedInput.value, 10) : null
+                seed: seedInput.value ? parseInt(seedInput.value, 10) : null,
+                opponent
             };
 
             this.hideConfigModal();
@@ -213,16 +247,29 @@ class GameController {
         }
     }
 
-    async createNewGame(config = { seed: null }) {
+    async createNewGame(config = { seed: null, opponent: 'human' }) {
         try {
+            const opponent = config.opponent || 'human';
             const response = await fetch(`${this.apiBase}/games`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ seed: config.seed ?? null })
+                body: JSON.stringify({
+                    seed: config.seed ?? null,
+                    opponent
+                })
             });
 
             if (!response.ok) {
-                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                let detail = response.statusText;
+                try {
+                    const errBody = await response.json();
+                    if (errBody && errBody.detail) {
+                        detail = errBody.detail;
+                    }
+                } catch (_) {
+                    // Ignore non-JSON error responses
+                }
+                throw new Error(`HTTP ${response.status}: ${detail}`);
             }
 
             const data = await response.json();
@@ -237,12 +284,21 @@ class GameController {
             url.searchParams.set('token', this.token);
             window.history.pushState({}, '', url);
 
-            const p2JoinUrl = data.seats.p2.join_url;
-            this.showInviteBanner(p2JoinUrl);
-
+            const selectedOpponent = data.opponent || opponent;
             this.addTerminalLine(`>> GAME CREATED: ${this.gameId}`, 'success');
             this.addTerminalLine('>> YOU ARE PLAYER 1 (GREEN)', 'success');
-            this.addTerminalLine(`>> SHARE P2 JOIN LINK: ${p2JoinUrl}`, 'warning');
+
+            if (selectedOpponent === 'human') {
+                const p2JoinUrl = data.seats.p2.join_url;
+                this.showInviteBanner(p2JoinUrl);
+                this.addTerminalLine(`>> SHARE P2 JOIN LINK: ${p2JoinUrl}`, 'warning');
+            } else {
+                const banner = document.getElementById('inviteBanner');
+                if (banner) {
+                    banner.classList.add('hidden');
+                }
+                this.addTerminalLine(`>> OPPONENT: ${selectedOpponent.toUpperCase()}`, 'system');
+            }
 
             await this.loadGameState();
             this.connectWebSocket();
