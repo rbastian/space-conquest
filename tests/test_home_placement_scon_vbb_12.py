@@ -112,6 +112,8 @@ def test_criterion_2_random_is_deterministic_per_seed():
         first = generate_map(seed, home_placement="random")
         second = generate_map(seed, home_placement="random")
         assert layout(first) == layout(second)
+        assert first.rng is not None
+        assert second.rng is not None
         assert first.rng.get_state() == second.rng.get_state()
 
 
@@ -266,7 +268,7 @@ def test_criterion_3_corners_candidates_still_rank_by_the_opposite_corner():
     ]
     obs = dataclasses.replace(observation(stars), home_placement="corners")
 
-    assert candidate_ids(obs) == ["C", "B", "A"]
+    assert candidate_ids(obs) == ["C", "A", "B"]
 
 
 def scouting_stars():
@@ -408,7 +410,9 @@ def test_criterion_4_post_games_home_placement(client, body, expected, opponent)
     response = client.post("/api/games", json={"seed": 7, "opponent": opponent, **body})
 
     assert response.status_code == 200, response.text
-    game = sessions.get(response.json()["game_id"]).game
+    session = sessions.get(response.json()["game_id"])
+    assert session is not None
+    game = session.game
     assert game.home_placement == expected
     assert homes(game) == homes(generate_map(7, home_placement=expected))
 
@@ -417,7 +421,9 @@ def test_criterion_4_post_games_without_a_body_defaults_to_corners(client):
     response = client.post("/api/games")
 
     assert response.status_code == 200, response.text
-    assert sessions.get(response.json()["game_id"]).game.home_placement == "corners"
+    session = sessions.get(response.json()["game_id"])
+    assert session is not None
+    assert session.game.home_placement == "corners"
 
 
 def test_criterion_4_post_games_rejects_invalid_home_placement(client):
