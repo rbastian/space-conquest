@@ -40,55 +40,39 @@ class MapPanel(Static):
 class StarsTable(Static):
     """Widget to display controlled stars."""
 
-    def __init__(self, *args, **kwargs):
-        """Initialize stars table."""
-        super().__init__(*args, **kwargs)
-        self.display_manager = DisplayManager()
-
     def update_table(self, game: Game, player_id: str) -> None:
-        """Update the controlled stars display."""
-        player = game.players[player_id]
+        """Show the home star first, then the remaining stars by ID."""
+        home = game.players[player_id].home_star
+        stars = [star for star in game.stars if star.owner == player_id]
+        stars.sort(key=lambda star: (star.id != home, star.id))
 
-        import io
-        import sys
-
-        old_stdout = sys.stdout
-        sys.stdout = buffer = io.StringIO()
-
-        try:
-            self.display_manager._show_controlled_stars(player, game)
-            output = buffer.getvalue()
-        finally:
-            sys.stdout = old_stdout
-
-        self.update(output)
+        lines = ["Star  RU  Ships"]
+        for star in stars:
+            label = star.id + ("*" if star.id == home else "")
+            ships = star.stationed_ships.get(player_id, 0)
+            lines.append(f"{label:<4}  {star.base_ru:>2}  {ships:>5}")
+        if stars:
+            lines.append(f"Total RU: {sum(star.base_ru for star in stars)}")
+        else:
+            lines.append("(none)")
+        self.update("\n".join(lines))
 
 
 class FleetsTable(Static):
     """Widget to display fleets in transit."""
 
-    def __init__(self, *args, **kwargs):
-        """Initialize fleets table."""
-        super().__init__(*args, **kwargs)
-        self.display_manager = DisplayManager()
-
     def update_table(self, game: Game, player_id: str) -> None:
-        """Update the fleets in transit display."""
-        player = game.players[player_id]
+        """Show the player's fleets in arrival order."""
+        fleets = [fleet for fleet in game.fleets if fleet.owner == player_id]
+        fleets.sort(key=lambda fleet: (fleet.dist_remaining, fleet.id))
 
-        import io
-        import sys
-
-        old_stdout = sys.stdout
-        sys.stdout = buffer = io.StringIO()
-
-        try:
-            self.display_manager._show_fleets_in_transit(player, game)
-            output = buffer.getvalue()
-        finally:
-            sys.stdout = old_stdout
-
-        self.update(output)
+        lines = ["Ships  Route  ETA"]
+        for fleet in fleets:
+            route = f"{fleet.origin}->{fleet.dest}"
+            lines.append(f"{fleet.ships:>5}  {route:<5}  T{game.turn + fleet.dist_remaining}")
+        if not fleets:
+            lines.append("(none)")
+        self.update("\n".join(lines))
 
 
 class TerminalPanel(RichLog):
