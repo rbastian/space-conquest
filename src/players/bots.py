@@ -34,8 +34,8 @@ class GreedyExpansionBot:
     def __init__(self, seed: int = 0) -> None:
         self.seed: int = seed
         self._last_turn: int = -1
-        # Maps star_id -> (observed_turn, estimated_ships_after_turn_production)
-        self._known_garrison: dict[str, tuple[int, int]] = {}
+        # Maps star_id -> (observed_turn, estimated_ships_after_turn_production, owner)
+        self._known_garrison: dict[str, tuple[int, int, str]] = {}
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         """Compute fog-legal orders from `obs` without ever over-committing."""
@@ -239,9 +239,10 @@ class GreedyExpansionBot:
 
         stale = [
             star_id
-            for star_id in self._known_garrison
+            for star_id, (_, _, owner) in self._known_garrison.items()
             if star_id not in stars_by_id
             or stars_by_id[star_id].owner == "me"
+            or (owner == "opponent" and stars_by_id[star_id].owner == "npc")
             or (stars_by_id[star_id].visited and stars_by_id[star_id].owner is None)
         ]
         for star_id in stale:
@@ -264,9 +265,9 @@ class GreedyExpansionBot:
 
             if star.owner == "opponent":
                 prod = HOME_RU if star.is_home else (star.base_ru or 0)
-                self._known_garrison[star_id] = (obs.turn, survivors + prod)
+                self._known_garrison[star_id] = (obs.turn, survivors + prod, star.owner)
             elif star.owner == "npc":
-                self._known_garrison[star_id] = (obs.turn, survivors)
+                self._known_garrison[star_id] = (obs.turn, survivors, star.owner)
 
     @staticmethod
     def _compute_surplus(obs: PlayerObservation, my_stars: list[ObservedStar]) -> dict[str, int]:
@@ -321,7 +322,7 @@ class GreedyExpansionBot:
         self, obs: PlayerObservation, enemy_home: ObservedStar, travel_dist: int
     ) -> int:
         if enemy_home.id in self._known_garrison:
-            seen_turn, seen_ships = self._known_garrison[enemy_home.id]
+            seen_turn, seen_ships, _ = self._known_garrison[enemy_home.id]
             elapsed = max(0, obs.turn - seen_turn) + travel_dist
             est_defenders = seen_ships + HOME_RU * elapsed
             return int(est_defenders * 1.15) + 8
@@ -333,7 +334,7 @@ class GreedyExpansionBot:
     ) -> int:
         ru = target.base_ru or 2
         if target.id in self._known_garrison:
-            seen_turn, seen_ships = self._known_garrison[target.id]
+            seen_turn, seen_ships, _ = self._known_garrison[target.id]
             return seen_ships + ru * max(0, obs.turn - seen_turn)
         return ru * 2 + 4
 
