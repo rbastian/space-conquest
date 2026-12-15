@@ -356,6 +356,7 @@ class ClaudeV1Player:
         self._cache_creation_input_tokens: int = 0
         self._cache_read_input_tokens: int = 0
         self._output_tokens: int = 0
+        self._usage_before_turn = self.usage_stats()
 
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         """Clear persistent strategic Plan for a fresh match."""
@@ -372,6 +373,15 @@ class ClaudeV1Player:
             "cache_read_input_tokens": self._cache_read_input_tokens,
             "output_tokens": self._output_tokens,
         }
+
+    def last_turn_meta(self) -> dict[str, Any]:
+        """Return the current memory and token totals across this turn's calls."""
+        tokens = {
+            key: total - self._usage_before_turn[key]
+            for key, total in self.usage_stats().items()
+            if key.endswith("_tokens")
+        }
+        return {"plan": asdict(self.plan), **tokens}
 
     def _record_usage(self, usage_obj: Any) -> None:
         if usage_obj is None:
@@ -438,6 +448,7 @@ class ClaudeV1Player:
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         """Execute up to `max_tool_rounds` of tactical tool use and return legal turn orders."""
+        self._usage_before_turn = self.usage_stats()
         self._prune_expired_intents(obs.turn)
 
         summary = compute_tactical_summary(obs)
