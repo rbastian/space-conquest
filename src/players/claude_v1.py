@@ -48,7 +48,7 @@ Tactical Summary Fields (provided each turn alongside your prior Plan and Observ
 - `enemy_home_candidates`: Unvisited stars ranked closest to the corner opposite your Home Star for scouting the enemy Home Star.
 
 Tools & Turn Workflow:
-- `find_route(from_star, to_star)`: Compute the highest-survival multi-hop waypoint route (`hops`, `total_turns`, `survival_prob`), preferring controlled waypoints.
+- `find_route(from_star, to_star)`: Returns `hops` and `total_turns` for the route with the highest hyperspace `survival_prob`, preferring controlled waypoints on ties. `survival_prob` excludes combat. `combat_waypoints` lists intermediate stars you don't control, including unvisited stars. Plan for combat there before continuing.
 - `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).
 - `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget.\
 """
@@ -63,7 +63,7 @@ SYSTEM_BLOCKS: list[dict[str, Any]] = [
 
 FIND_ROUTE_TOOL: dict[str, Any] = {
     "name": "find_route",
-    "description": "Find the highest-survival direct or multi-hop waypoint route between two stars.",
+    "description": "Find the route with the highest hyperspace survival and flag combat waypoints.",
     "input_schema": {
         "type": "object",
         "properties": {

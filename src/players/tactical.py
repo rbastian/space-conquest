@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..env.observation import ObservedStar, PlayerObservation
@@ -19,11 +19,12 @@ RISKY_HOP_THRESHOLD = 0.35
 
 @dataclass(frozen=True)
 class RouteInfo:
-    """Safest multi-hop route summary between two stars."""
+    """Hyperspace survival excludes combat at uncontrolled waypoints."""
 
     hops: list[str]
     total_turns: int
     survival_prob: float
+    combat_waypoints: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,9 @@ def find_safest_route(
         hops=list(best_to_dest.hops),
         total_turns=best_to_dest.total_turns,
         survival_prob=best_to_dest.survival_prob,
+        combat_waypoints=[
+            hop for hop in best_to_dest.hops[:-1] if stars_by_id[hop].owner != "me"
+        ],
     )
 
 
