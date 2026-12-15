@@ -5,15 +5,20 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from collections.abc import Iterable, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from ..models.game import HomePlacement
 from ..players.registry import create_controller, is_human_spec
 from .controller import Controller
 from .game_env import GameEnv
+from .trajectory import TrajectoryLogger, final_stats, turn_meta
 
 WinnerSlot = Literal["p1", "p2"]
 WinnerSide = Literal["a", "b", "draw"]
@@ -114,6 +119,7 @@ def _run_single_match(
     a_slot: WinnerSlot,
     max_turns: int,
     home_placement: HomePlacement,
+    trajectory_dir: Path | None,
 ) -> MatchResult:
     b_slot: WinnerSlot = "p2" if a_slot == "p1" else "p1"
     p1_spec = spec_a if a_slot == "p1" else spec_b
@@ -134,14 +140,48 @@ def _run_single_match(
         _call_reset(c_p2, "p2", seed)
         obs, _ = env.reset(seed=seed)
 
-        while env.agents:
-            orders = {pid: controllers[pid].get_orders(obs[pid]) for pid in env.AGENTS}
-            obs, _rewards, _terminations, truncations, infos = env.step(orders)
-            turns += 1
-            for pid in env.AGENTS:
-                order_errors[pid] += len(infos[pid].get("order_errors", []))
-            if truncations["p1"]:
-                truncated = True
+        specs = {"p1": p1_spec, "p2": p2_spec}
+        logger = None
+        if trajectory_dir is not None:
+            game_id = uuid4().hex
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            p1, p2 = (re.sub(r"[^a-zA-Z0-9_-]", "_", spec) for spec in (p1_spec, p2_spec))
+            filename = f"{timestamp}_seed{seed}_{p1}_vs_{p2}_{game_id[:12]}.jsonl"
+            logger = TrajectoryLogger(trajectory_dir / filename)
+
+        with logger or nullcontext() as log:
+            if log:
+                log.log_match_start(
+                    game_id, seed, home_placement, max_turns, env.reward_mode, specs
+                )
+            while env.agents:
+                if log:
+                    log.log_ground_truth(game_id, env.game)
+                orders = {pid: controllers[pid].get_orders(obs[pid]) for pid in env.AGENTS}
+                next_obs, rewards, terminations, truncations, infos = env.step(orders)
+                turns += 1
+                truncated = truncations["p1"]
+                for pid in env.AGENTS:
+                    errors = infos[pid].get("order_errors", [])
+                    order_errors[pid] += len(errors)
+                    if log:
+                        log.log_step(
+                            game_id,
+                            obs[pid].turn,
+                            pid,
+                            specs[pid],
+                            obs[pid],
+                            orders[pid],
+                            errors,
+                            rewards[pid],
+                            terminations[pid],
+                            truncations[pid],
+                            turn_meta(controllers[pid]),
+                        )
+                obs = next_obs
+            if log:
+                winner = env.game.winner if env.game.winner in env.AGENTS else None
+                log.log_match_end(game_id, winner, turns, truncated, final_stats(env.game))
 
         usage_by_slot["p1"] = _read_usage(c_p1)
         usage_by_slot["p2"] = _read_usage(c_p2)
@@ -184,12 +224,11 @@ def run_arena(
     paired: bool = True,
     max_turns: int = 150,
     home_placement: HomePlacement = "corners",
+    trajectory_dir: Path | None = None,
 ) -> ArenaReport:
     """Run headless matches between `spec_a` and `spec_b` across `seeds`."""
     if is_human_spec(spec_a) or is_human_spec(spec_b):
-        raise ValueError(
-            "Headless arena does not support interactive 'human' controller specs."
-        )
+        raise ValueError("Headless arena does not support interactive 'human' controller specs.")
     if max_turns < 1:
         raise ValueError(f"max_turns must be >= 1, got {max_turns}")
 
@@ -199,9 +238,15 @@ def run_arena(
 
     games: list[MatchResult] = []
     for seed in seed_list:
-        games.append(_run_single_match(spec_a, spec_b, seed, "p1", max_turns, home_placement))
+        games.append(
+            _run_single_match(spec_a, spec_b, seed, "p1", max_turns, home_placement, trajectory_dir)
+        )
         if paired:
-            games.append(_run_single_match(spec_a, spec_b, seed, "p2", max_turns, home_placement))
+            games.append(
+                _run_single_match(
+                    spec_a, spec_b, seed, "p2", max_turns, home_placement, trajectory_dir
+                )
+            )
 
     total_games = len(games)
     wins_a = sum(1 for g in games if g.winner_side == "a")
@@ -319,6 +364,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional path to write structured JSON ArenaReport.",
     )
+    parser.add_argument("--trajectory-dir", type=Path, help="Write one JSONL trajectory per match.")
     return parser
 
 
@@ -341,6 +387,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             paired=bool(args.paired),
             max_turns=args.max_turns,
             home_placement=args.home_placement,
+            trajectory_dir=args.trajectory_dir,
         )
     except ValueError as exc:
         parser.error(str(exc))
