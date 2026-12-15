@@ -41,7 +41,8 @@ class CommandParser:
 
         Supported formats:
         - "move <num> ships from <star> to <star>"
-        - "send <num> from <star> to <star>"
+        - "m <num> <star> <star>"
+        - "move <num> <star> <star>"
         - "move <num> from <star> to <star>"
         - "attack <star> with <num> from <star>"
         - "<num> from <star> to <star>"
@@ -91,6 +92,7 @@ class CommandParser:
 
             # Check if first word looks like it could be a command attempt
             known_commands = [
+                "m",
                 "move",
                 "done",
                 "list",
@@ -121,7 +123,7 @@ class CommandParser:
         return order
 
     def _parse_move_pattern(self, cmd: str) -> Order | None:
-        """Parse 'move <num> ships from <star> to <star>' pattern.
+        """Parse compact and natural-language move orders.
 
         Args:
             cmd: Normalized command string
@@ -132,13 +134,12 @@ class CommandParser:
         Raises:
             OrderParseError: If pattern looks like move command but has syntax error
         """
-        # Check if command starts with 'move'
-        if not cmd.startswith("move"):
-            return None
-
-        # Pattern: move <num> (ships)? from <star> to <star>
-        pattern = r"move\s+(\d+)\s+(?:ships?\s+)?from\s+(\w+)\s+to\s+(\w+)"
-        match = re.match(pattern, cmd)
+        match = re.fullmatch(r"(?:m|move)\s+(\d+)\s+([a-z0-9]+)\s+([a-z0-9]+)", cmd)
+        if not match:
+            if not cmd.startswith("move"):
+                return None
+            pattern = r"move\s+(\d+)\s+(?:ships?\s+)?from\s+(\w+)\s+to\s+(\w+)"
+            match = re.match(pattern, cmd)
 
         if match:
             ships = int(match.group(1))
