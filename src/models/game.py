@@ -1,11 +1,15 @@
 """Game state container."""
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from ..utils import GameRNG
 from .fleet import Fleet
 from .player import Player
 from .star import Star
+
+
+HomePlacement = Literal["corners", "random"]
 
 
 @dataclass
@@ -51,6 +55,8 @@ class Game:
     ships_lost_combat: dict[str, int] = field(default_factory=lambda: {"p1": 0, "p2": 0})
     ships_lost_hyperspace: dict[str, int] = field(default_factory=lambda: {"p1": 0, "p2": 0})
     ships_lost_rebellion: dict[str, int] = field(default_factory=lambda: {"p1": 0, "p2": 0})
+
+    home_placement: HomePlacement = "corners"
 
     def __post_init__(self):
         """Initialize RNG if not provided."""

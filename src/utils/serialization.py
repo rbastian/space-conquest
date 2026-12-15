@@ -85,6 +85,7 @@ def _serialize_game(game: Game) -> dict[str, Any]:
     assert game.rng is not None
     return {
         "seed": game.seed,
+        "home_placement": game.home_placement,
         "turn": game.turn,
         "stars": [_serialize_star(s) for s in game.stars],
         "fleets": [_serialize_fleet(f) for f in game.fleets],
@@ -123,6 +124,7 @@ def _deserialize_game(data: dict[str, Any]) -> Game:
     # Create game object
     game = Game(
         seed=data["seed"],
+        home_placement=data.get("home_placement", "corners"),
         turn=data["turn"],
         stars=[_deserialize_star(s) for s in data["stars"]],
         fleets=[_deserialize_fleet(f) for f in data["fleets"]],
