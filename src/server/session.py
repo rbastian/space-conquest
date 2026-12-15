@@ -14,7 +14,7 @@ from ..engine.map_generator import generate_map
 from ..engine.turn_executor import TurnExecutor
 from ..env.controller import Controller as ObservationController
 from ..env.observation import PlayerObservation, build_observation, player_participated_in_combat
-from ..models.game import Game
+from ..models.game import Game, HomePlacement
 from ..models.order import Order
 from ..models.star import Star
 
@@ -359,11 +359,14 @@ class GameSessionManager:
     def __init__(self):
         self.sessions: dict[str, GameSession] = {}
 
-    async def create_session(self, seed: int | None = None) -> GameSession:
+    async def create_session(
+        self, seed: int | None = None, home_placement: HomePlacement = "corners"
+    ) -> GameSession:
         """Create a new two-seat game session.
 
         Args:
             seed: Optional RNG seed for determinism
+            home_placement: Placement rule for both Home Stars.
 
         Returns:
             Newly created GameSession
@@ -373,7 +376,7 @@ class GameSessionManager:
         if seed is None:
             seed = uuid.uuid4().int % (2**32)
 
-        game = generate_map(seed=seed)
+        game = generate_map(seed=seed, home_placement=home_placement)
 
         seats = {player_id: Seat(player_id=player_id) for player_id in SEAT_IDS}
 

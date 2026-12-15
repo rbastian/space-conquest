@@ -8,7 +8,6 @@ from .fleet import Fleet
 from .player import Player
 from .star import Star
 
-
 HomePlacement = Literal["corners", "random"]
 
 

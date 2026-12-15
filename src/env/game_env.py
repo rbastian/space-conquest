@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from ..engine.map_generator import generate_map
 from ..engine.turn_executor import TurnExecutor
-from ..models.game import Game
+from ..models.game import Game, HomePlacement
 from ..models.order import Order
 from .observation import PlayerObservation, build_observation
 
@@ -21,12 +21,14 @@ class GameEnv:
         max_turns: int = 150,
         reward_mode: Literal["sparse", "shaped"] = "sparse",
         default_seed: int = 42,
+        home_placement: HomePlacement = "corners",
     ) -> None:
         if max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {max_turns}")
         if reward_mode not in ("sparse", "shaped"):
             raise ValueError(f"reward_mode must be 'sparse' or 'shaped', got {reward_mode!r}")
 
+        self.home_placement = home_placement
         self.max_turns: int = max_turns
         self.reward_mode: Literal["sparse", "shaped"] = reward_mode
         self.default_seed: int = default_seed
@@ -53,7 +55,7 @@ class GameEnv:
     ) -> tuple[dict[str, PlayerObservation], dict[str, dict[str, Any]]]:
         """Reset the environment to turn 1 ready for player orders."""
         actual_seed = self.default_seed if seed is None else seed
-        game = generate_map(actual_seed)
+        game = generate_map(actual_seed, home_placement=self.home_placement)
         game, _, _, _ = self._executor.execute_pre_turn_logic(game)
 
         self._game = game
