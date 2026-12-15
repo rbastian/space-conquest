@@ -7,6 +7,10 @@ class CreateGameRequest(BaseModel):
     """Request to create a new two-player game."""
 
     seed: int | None = Field(default=None, description="Optional RNG seed for determinism")
+    opponent: str = Field(
+        default="human",
+        description="Opponent controller spec (e.g., human, bot:greedy, bot:passive, claude:v1)",
+    )
 
 
 class OrderRequest(BaseModel):

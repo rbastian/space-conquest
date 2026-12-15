@@ -269,8 +269,9 @@ def test_ac1_no_ai_fields_in_request_or_response_schemas():
 
 
 def test_ac1_frontend_has_no_ai_fields_or_ai_thinking_phase():
+    # scon-jsn.7 requires the label "(requires ANTHROPIC_API_KEY)" in the opponent list.
     banned = re.compile(
-        r"aiProvider|aiModel|ai_provider|ai_model|AI_THINKING|bedrock|anthropic|openai|ollama",
+        r"aiProvider|aiModel|ai_provider|ai_model|AI_THINKING|bedrock|anthropic(?!_API_KEY)|openai|ollama",
         re.IGNORECASE,
     )
     for name in ("game.js", "index.html"):

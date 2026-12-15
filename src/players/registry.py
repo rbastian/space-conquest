@@ -6,8 +6,6 @@ from collections.abc import Callable
 
 from ..env.controller import Controller
 from .bots import GreedyExpansionBot, PassiveBot
-from .claude_v0 import ClaudeV0Player
-from .claude_v1 import ClaudeV1Player
 
 HUMAN_SPEC = "human"
 
@@ -87,22 +85,30 @@ def _build_greedy(spec: str, seed: int) -> Controller:
 
 def _build_claude_v0(spec: str, _seed: int) -> Controller:
     if spec == "claude:v0":
+        from .claude_v0 import ClaudeV0Player
+
         return ClaudeV0Player()
     if spec.startswith("claude:v0:"):
         model = spec[len("claude:v0:") :]
         if not model.strip():
             raise _unknown_spec_error(spec)
+        from .claude_v0 import ClaudeV0Player
+
         return ClaudeV0Player(model=model)
     raise _unknown_spec_error(spec)
 
 
 def _build_claude_v1(spec: str, _seed: int) -> Controller:
     if spec == "claude:v1":
+        from .claude_v1 import ClaudeV1Player
+
         return ClaudeV1Player()
     if spec.startswith("claude:v1:"):
         model = spec[len("claude:v1:") :]
         if not model.strip():
             raise _unknown_spec_error(spec)
+        from .claude_v1 import ClaudeV1Player
+
         return ClaudeV1Player(model=model)
     raise _unknown_spec_error(spec)
 

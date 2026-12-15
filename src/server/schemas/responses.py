@@ -23,11 +23,20 @@ class GameStateResponse(BaseModel):
     submitted: bool
 
 
+class OpponentInfo(BaseModel):
+    """Available opponent controller choice for game creation."""
+
+    id: str
+    label: str
+    available: bool
+
+
 class CreateGameResponse(BaseModel):
     """Response after creating a new game."""
 
     game_id: str
     seed: int
+    opponent: str = "human"
     seats: dict[str, SeatInfo]
 
 

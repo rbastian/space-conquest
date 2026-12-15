@@ -5,6 +5,8 @@ Provides HTTP/WebSocket API for two-seat human-vs-human (or controller) gameplay
 
 import asyncio
 import logging
+import os
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -12,10 +14,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..players.registry import create_controller, is_human_spec
 from .schemas.requests import CreateGameRequest, SubmitOrdersRequest
 from .schemas.responses import (
     CreateGameResponse,
     GameStateResponse,
+    OpponentInfo,
     SeatInfo,
     SubmitOrdersResponse,
 )
@@ -79,6 +83,19 @@ async def root():
     return FileResponse("frontend/index.html")
 
 
+@app.get("/api/opponents", response_model=list[OpponentInfo])
+async def list_opponents():
+    """List available opponent controller choices."""
+    has_key = bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+    return [
+        OpponentInfo(id="human", label="Human (Share Join Link)", available=True),
+        OpponentInfo(id="bot:greedy", label="Bot: Greedy Expansion", available=True),
+        OpponentInfo(id="bot:passive", label="Bot: Passive", available=True),
+        OpponentInfo(id="claude:v1", label="Claude AI (v1 Tactical)", available=has_key),
+        OpponentInfo(id="claude:v0", label="Claude AI (v0 Minimalist)", available=has_key),
+    ]
+
+
 @app.post("/api/games", response_model=CreateGameResponse)
 async def create_game(
     http_request: Request,
@@ -87,7 +104,22 @@ async def create_game(
     """Create a new two-seat game and return join tokens/URLs for p1 and p2."""
     try:
         seed = request.seed if request else None
-        session = await sessions.create_session(seed=seed)
+        opponent = request.opponent if request else "human"
+        actual_seed = seed if seed is not None else (uuid.uuid4().int % (2**32))
+
+        p2_controller = None
+        if not is_human_spec(opponent):
+            try:
+                p2_controller = create_controller(opponent, seed=actual_seed)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e)) from e
+
+        session = await sessions.create_session(seed=actual_seed)
+        if p2_controller is not None:
+            session.seats["p2"].controller = p2_controller
+            reset_fn = getattr(p2_controller, "reset", None)
+            if callable(reset_fn):
+                reset_fn("p2", session.game.seed)
 
         base_url = str(http_request.base_url).rstrip("/")
         seats = {
@@ -101,9 +133,12 @@ async def create_game(
         return CreateGameResponse(
             game_id=session.id,
             seed=session.game.seed,
+            opponent=opponent,
             seats=seats,
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to create game: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to create game: {e}")

@@ -29,7 +29,7 @@ from src.utils.serialization import load_game, save_game
 ROOT = Path(__file__).resolve().parent.parent
 GAME_PY = ROOT / "game.py"
 
-KEPT_FLAGS = {"--help", "--mode", "--tui", "--seed", "--load", "--save"}
+KEPT_FLAGS = {"--help", "--mode", "--tui", "--seed", "--load", "--save", "--p1", "--p2"}
 
 REMOVED_FLAGS = [
     "--provider",
