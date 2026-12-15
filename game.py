@@ -10,11 +10,45 @@ import sys
 
 from src.engine.map_generator import generate_map
 from src.engine.turn_executor import TurnExecutor
+from src.env.controller import Controller
+from src.env.observation import build_observation
 from src.interface.display import DisplayManager
 from src.interface.human_player import HumanPlayer
 from src.models.game import Game
 from src.models.order import Order
+from src.players.registry import create_controller, is_human_spec
 from src.utils.serialization import load_game, save_game
+
+MAX_TURNS = 150
+
+
+class ControllerAdapter:
+    """Adapts an observation-based Controller to GameOrchestrator's get_orders(game) interface."""
+
+    def __init__(self, player_id: str, controller: Controller) -> None:
+        self.player_id = player_id
+        self.controller = controller
+        self._reset_done = False
+
+    def reset(self, seed: int) -> None:
+        """Reset the underlying controller once at match start."""
+        reset_fn = getattr(self.controller, "reset", None)
+        if callable(reset_fn):
+            reset_fn(self.player_id, seed)
+        self._reset_done = True
+
+    def close(self) -> None:
+        """Close the underlying controller if it defines a close hook."""
+        close_fn = getattr(self.controller, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+    def get_orders(self, game: Game) -> list[Order]:
+        """Build a fog-filtered observation for this seat and query the controller."""
+        if not self._reset_done:
+            self.reset(game.seed)
+        obs = build_observation(game, self.player_id)
+        return self.controller.get_orders(obs)
 
 
 class GameOrchestrator:
@@ -40,6 +74,12 @@ class GameOrchestrator:
 
     def run(self) -> Game:
         """Main game loop."""
+        for player in self.players.values():
+            if isinstance(player, ControllerAdapter) and not player._reset_done:
+                player.reset(self.game.seed)
+
+        has_human = any(isinstance(p, HumanPlayer) for p in self.players.values())
+
         # Show welcome message
         if not self.use_tui:
             print("\n" + "=" * 60)
@@ -48,7 +88,8 @@ class GameOrchestrator:
             print("\nGoal: Capture your opponent's home star to win!")
             print("Press Ctrl+C at any time to quit.\n")
 
-            input("Press Enter to start the game...")
+            if has_human:
+                input("Press Enter to start the game...")
 
         try:
             while not self.game.winner:
@@ -57,6 +98,10 @@ class GameOrchestrator:
 
                 if self.game.winner:
                     self._show_victory()
+                    break
+
+                if self.game.turn > MAX_TURNS:
+                    print(f"\nTurn cap ({MAX_TURNS}) reached without a winner.")
                     break
 
                 # Order collection: players see state and give orders
@@ -71,6 +116,10 @@ class GameOrchestrator:
         except KeyboardInterrupt:
             print("\n\nGame interrupted by user. Exiting...")
             sys.exit(0)
+        finally:
+            for player in self.players.values():
+                if isinstance(player, ControllerAdapter):
+                    player.close()
 
         return self.game
 
@@ -146,6 +195,23 @@ class GameOrchestrator:
         )
 
 
+def _build_seat(player_id: str, spec: str, seed: int, use_tui: bool):
+    """Build the controller or human seat for `player_id` from `spec`."""
+    if is_human_spec(spec):
+        if use_tui:
+            from src.interface.tui_player import TUIPlayer
+
+            return TUIPlayer(player_id)
+        return HumanPlayer(player_id)
+
+    try:
+        controller = create_controller(spec, seed=seed)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
+    return ControllerAdapter(player_id, controller)
+
+
 def main():
     """Main entry point."""
     parser = argparse.ArgumentParser(
@@ -155,6 +221,8 @@ def main():
 Examples:
   %(prog)s                                      # Start new game, human vs human (text mode)
   %(prog)s --tui                                # Start with terminal user interface (TUI)
+  %(prog)s --p1 human --p2 bot:greedy --tui     # Human vs scripted bot in TUI
+  %(prog)s --p1 bot:greedy --p2 bot:passive     # Automated match between controllers
   %(prog)s --mode hvh --seed 42                 # Specific seed
   %(prog)s --load savegame.json                 # Load saved game
   %(prog)s --save mygame.json                   # Auto-save after game
@@ -166,6 +234,20 @@ Examples:
         choices=["hvh"],
         default="hvh",
         help="Game mode: hvh=human vs human (default: hvh)",
+    )
+    parser.add_argument(
+        "--p1",
+        type=str,
+        default="human",
+        metavar="SPEC",
+        help="Controller spec for player 1 (default: human)",
+    )
+    parser.add_argument(
+        "--p2",
+        type=str,
+        default="human",
+        metavar="SPEC",
+        help="Controller spec for player 2 (default: human)",
     )
     parser.add_argument(
         "--seed",
@@ -188,7 +270,14 @@ Examples:
 
     args = parser.parse_args()
 
-    # Initialize game
+    if args.tui and not is_human_spec(args.p1) and not is_human_spec(args.p2):
+        print(
+            "Error: --tui requires at least one human seat (--p1 human or --p2 human).",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    # Initialize game and player controllers
     if args.load:
         print(f"Loading game from {args.load}...")
         try:
@@ -200,20 +289,18 @@ Examples:
         except Exception as e:
             print(f"Error loading game: {e}")
             sys.exit(1)
+        p1 = _build_seat("p1", args.p1, game.seed, args.tui)
+        p2 = _build_seat("p2", args.p2, game.seed, args.tui)
     else:
+        p1 = _build_seat("p1", args.p1, args.seed, args.tui)
+        p2 = _build_seat("p2", args.p2, args.seed, args.tui)
         print(f"Generating new map with seed {args.seed}...")
         game = generate_map(args.seed)
         print("Map generated successfully!")
 
-    # Create player controllers
-    if args.tui:
-        from src.interface.tui_player import TUIPlayer
-
-        p1 = TUIPlayer("p1")
-        p2 = TUIPlayer("p2")
-    else:
-        p1 = HumanPlayer("p1")
-        p2 = HumanPlayer("p2")
+    for player in (p1, p2):
+        if isinstance(player, ControllerAdapter):
+            player.reset(game.seed)
 
     # Run game
     orchestrator = GameOrchestrator(game, p1, p2, use_tui=args.tui)

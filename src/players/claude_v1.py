@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -337,7 +338,17 @@ class ClaudeV1Player:
         self.model: str = resolve_model(model)
         self.max_tool_rounds: int = max_tool_rounds
         self.plan: Plan = Plan()
-        self._client: Any = anthropic.Anthropic() if client is None else client
+
+        if client is None:
+            api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+            if not api_key:
+                raise ValueError(
+                    "ANTHROPIC_API_KEY environment variable must be set and non-empty "
+                    "when no Anthropic client is injected."
+                )
+            self._client: Any = anthropic.Anthropic()
+        else:
+            self._client = client
 
         self._calls: int = 0
         self._errors: int = 0
