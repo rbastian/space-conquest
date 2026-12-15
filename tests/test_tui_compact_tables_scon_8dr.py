@@ -57,8 +57,7 @@ def star_rows(text):
     rows = []
     for line in text.splitlines():
         t = line.split()
-        if len(t) == 3 and STAR_ROW.match(t[0]) and t[1].isdigit() and t[2].isdigit():
-            m = STAR_ROW.match(t[0])
+        if len(t) == 3 and (m := STAR_ROW.match(t[0])) and t[1].isdigit() and t[2].isdigit():
             rows.append((m.group(1), bool(m.group(2)), int(t[1]), int(t[2])))
     return rows
 
@@ -67,8 +66,13 @@ def fleet_rows(text):
     rows = []
     for line in text.splitlines():
         t = line.split()
-        if len(t) == 3 and t[0].isdigit() and FLEET_ROW.match(t[1]) and re.fullmatch(r"T\d+", t[2]):
-            o, d = FLEET_ROW.match(t[1]).groups()
+        if (
+            len(t) == 3
+            and t[0].isdigit()
+            and (m := FLEET_ROW.match(t[1]))
+            and re.fullmatch(r"T\d+", t[2])
+        ):
+            o, d = m.groups()
             rows.append((int(t[0]), o, d, int(t[2][1:])))
     return rows
 
