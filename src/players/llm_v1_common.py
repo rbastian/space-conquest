@@ -1,0 +1,402 @@
+"""Shared prompts, tools and turn logic for v1 LLM players."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from ..env.observation import ObservedStar, PlayerObservation, observation_to_dict
+from ..models.order import Order
+from .tactical import (
+    compute_tactical_summary,
+    find_safest_route,
+    is_hard_order_error,
+    simulate_combat,
+    validate_candidate_orders,
+)
+
+SYSTEM_PROMPT = """\
+You are playing Space Conquest, a two-player simultaneous-turn 4X strategy game.
+
+Core Rules:
+- Map: 12x10 Chebyshev grid (`distance = max(|x1 - x2|, |y1 - y2|)`) with 18 stars (`A` through `R`).
+- Victory: Win combat at the enemy Home Star (simultaneous Home Star losses end in a draw; matches cap at 150 turns).
+- Turn Sequence & Orders: Orders submitted this turn deduct ships from origin stars and depart at the start of the next turn: fleets advance 1 parsec per turn and arrive before combat, rebellion checks, victory checks, and ship production.
+- Combat: Larger force wins and loses `ceil(loser / 2)` ships (`survivors = winner - ceil(loser / 2)`). Ties destroy both sides completely, leaving the star unowned.
+- Production & Rebellion: Non-home controlled stars left with `ships < base_ru` after orders and combat suffer a 50% rebellion risk before producing `+base_ru` ships (`base_ru` is 1..3; rebelling stars spawn `base_ru` rebel ships, revert to neutral defenders if rebels win or tie, and skip production). Your Home Star produces `+4` ships per turn and is immune to rebellion (`rebellion_min_garrison = 0`).
+- Hyperspace Risk: Fleets travel 1 parsec per turn with all-or-nothing cumulative hyperspace loss risk `min(0.02 * d * log2(d), 0.99)` over single-jump distance `d` (`2%` at `d = 1`, `16%` at `d = 4`, `39%` at `d = 7`, `48%` at `d = 8`). Route long-distance fleets through intermediate waypoint hops instead of high-risk long jumps.
+- Fog of War & Legality: Unvisited stars hide `owner`, `base_ru`, and `ships`. Visited stars not owned by `"me"` show `owner` (`"opponent"`, `"npc"`, or `null`) and `base_ru`, while `ships` is `null`. Issue orders only from controlled stars (`owner == "me"`) to distinct known star IDs with positive integer `ships`, never exceeding available ships at any origin star.
+
+Tactical Summary Fields (provided each turn alongside your prior Plan and Observation):
+- `controlled_stars`: Each star you own with `ships`, `base_ru`, `rebellion_min_garrison` (`0` for home, `base_ru` for non-home), `safe_exportable_surplus` (`max(0, ships - rebellion_min_garrison)`), and `incoming_own_fleets` (`ships`, `eta_turn`, `turns_away`).
+- `enemy_home`: Star ID of the discovered enemy Home Star, or `null` if not yet discovered.
+- `enemy_stars`: Visited opponent stars with coordinates, `base_ru`, `is_home`, and `distance` from your nearest controlled star.
+- `npc_targets`: Visited NPC stars ranked highest `base_ru / distance` first for efficient economic expansion.
+- `expansion_candidates`: Unvisited stars ranked nearest first for safe local expansion.
+- `enemy_home_candidates`: Unvisited stars ranked closest to the corner opposite your Home Star for scouting the enemy Home Star.
+
+Tools & Turn Workflow:
+- `find_route(from_star, to_star)`: Returns `hops` and `total_turns` for the route with the highest hyperspace `survival_prob`, preferring controlled waypoints on ties. `survival_prob` excludes combat. `combat_waypoints` lists intermediate stars you don't control, including unvisited stars. Plan for combat there before continuing.
+- `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).
+- `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget. Always end your turn by calling `finalize_turn`, even if your orders are empty.\
+"""
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    schema: dict[str, Any]
+
+
+def to_anthropic_tool(spec: ToolSpec) -> dict[str, Any]:
+    return {"name": spec.name, "description": spec.description, "input_schema": spec.schema}
+
+
+def to_openai_tool(spec: ToolSpec) -> dict[str, Any]:
+    return {
+        "type": "function",
+        "name": spec.name,
+        "description": spec.description,
+        "parameters": spec.schema,
+    }
+
+
+FIND_ROUTE_SPEC = ToolSpec(
+    name="find_route",
+    description="Find the route with the highest hyperspace survival and flag combat waypoints.",
+    schema={
+        "type": "object",
+        "properties": {
+            "from_star": {
+                "type": "string",
+                "description": "Origin star ID.",
+            },
+            "to_star": {
+                "type": "string",
+                "description": "Destination star ID.",
+            },
+        },
+        "required": ["from_star", "to_star"],
+    },
+)
+
+SIMULATE_COMBAT_SPEC = ToolSpec(
+    name="simulate_combat",
+    description="Simulate exact Space Conquest combat math for attacker vs defender ship counts.",
+    schema={
+        "type": "object",
+        "properties": {
+            "attacker_ships": {
+                "type": "integer",
+                "description": "Number of attacking ships.",
+            },
+            "defender_ships": {
+                "type": "integer",
+                "description": "Number of defending ships.",
+            },
+        },
+        "required": ["attacker_ships", "defender_ships"],
+    },
+)
+
+FINALIZE_TURN_SPEC = ToolSpec(
+    name="finalize_turn",
+    description="Validate and submit fleet movement orders and update the persistent multi-turn Plan.",
+    schema={
+        "type": "object",
+        "properties": {
+            "orders": {
+                "type": "array",
+                "description": "List of fleet movement orders from controlled stars.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "from_star": {
+                            "type": "string",
+                            "description": "Origin star ID (must be owned by 'me').",
+                        },
+                        "to_star": {
+                            "type": "string",
+                            "description": "Destination star ID (must differ from from_star).",
+                        },
+                        "ships": {
+                            "type": "integer",
+                            "description": "Positive integer number of ships to dispatch.",
+                        },
+                    },
+                    "required": ["from_star", "to_star", "ships"],
+                },
+            },
+            "plan": {
+                "type": "object",
+                "description": "Structured strategic plan persisted into future turns.",
+                "properties": {
+                    "strategy": {
+                        "type": "string",
+                        "description": "High-level current strategic posture and objective.",
+                    },
+                    "threats": {
+                        "type": "array",
+                        "description": "Observed or inferred enemy threats and garrison notes.",
+                        "items": {"type": "string"},
+                    },
+                    "intents": {
+                        "type": "array",
+                        "description": "Active multi-turn operational intents with expiration turns.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "action": {
+                                    "type": "string",
+                                    "description": "Operational action label (e.g. stage, scout, attack).",
+                                },
+                                "expires_turn": {
+                                    "type": "integer",
+                                    "description": "Last turn on which this intent remains active.",
+                                },
+                                "reason": {
+                                    "type": "string",
+                                    "description": "Why this intent is active and what completes it.",
+                                },
+                            },
+                            "required": ["action", "expires_turn", "reason"],
+                        },
+                    },
+                },
+                "required": ["strategy", "threats", "intents"],
+            },
+        },
+        "required": ["orders", "plan"],
+    },
+)
+
+TOOL_SPECS = (FIND_ROUTE_SPEC, SIMULATE_COMBAT_SPEC, FINALIZE_TURN_SPEC)
+
+
+@dataclass
+class Intent:
+    """Bounded-horizon tactical intent stored in a persistent Plan."""
+
+    action: str
+    expires_turn: int
+    reason: str
+
+
+@dataclass
+class Plan:
+    """Structured strategic memory persisted across turns."""
+
+    strategy: str = ""
+    threats: list[str] = field(default_factory=list)
+    intents: list[Intent] = field(default_factory=list)
+    updated_turn: int = 0
+
+
+def _sanitize_orders(raw_orders: list[Any], obs: PlayerObservation) -> list[Order]:
+    """Filter invalid orders, clamp over-committed ship counts, and deduplicate origin/dest pairs."""
+    stars_by_id: dict[str, ObservedStar] = {star.id: star for star in obs.stars}
+    remaining: dict[str, int] = {
+        star.id: max(0, star.ships or 0) for star in obs.stars if star.owner == "me"
+    }
+
+    merged_ships: dict[tuple[str, str], int] = {}
+    for item in raw_orders:
+        if not isinstance(item, dict):
+            continue
+        from_star = item.get("from_star")
+        to_star = item.get("to_star")
+        ships = item.get("ships")
+
+        if not isinstance(from_star, str) or not isinstance(to_star, str):
+            continue
+        if not from_star or not to_star:
+            continue
+        if isinstance(ships, bool) or not isinstance(ships, int):
+            continue
+        if ships <= 0 or from_star == to_star:
+            continue
+        if from_star not in remaining or to_star not in stars_by_id:
+            continue
+
+        avail = remaining[from_star]
+        if avail <= 0:
+            continue
+
+        clamped = min(ships, avail)
+        remaining[from_star] -= clamped
+        key = (from_star, to_star)
+        merged_ships[key] = merged_ships.get(key, 0) + clamped
+
+    return [
+        Order(from_star=from_star, to_star=to_star, ships=ships)
+        for (from_star, to_star), ships in merged_ships.items()
+    ]
+
+
+def _parse_plan(raw_plan: Any, turn: int) -> tuple[Plan | None, list[str]]:
+    """Validate and parse a `finalize_turn` plan dict, returning `(Plan | None, errors)`."""
+    if not isinstance(raw_plan, dict):
+        return None, ["ERROR: finalize_turn 'plan' must be an object."]
+
+    errors: list[str] = []
+
+    raw_strategy = raw_plan.get("strategy", "")
+    if isinstance(raw_strategy, str):
+        strategy = raw_strategy
+    else:
+        errors.append("ERROR: plan.strategy must be a string.")
+        strategy = ""
+
+    raw_threats = raw_plan.get("threats", [])
+    threats: list[str] = []
+    if isinstance(raw_threats, list):
+        for idx, item in enumerate(raw_threats):
+            if isinstance(item, str):
+                threats.append(item)
+            else:
+                errors.append(f"ERROR: plan.threats[{idx}] must be a string.")
+    else:
+        errors.append("ERROR: plan.threats must be a list of strings.")
+
+    raw_intents = raw_plan.get("intents", [])
+    intents: list[Intent] = []
+    if isinstance(raw_intents, list):
+        for idx, item in enumerate(raw_intents):
+            if not isinstance(item, dict):
+                errors.append(f"ERROR: plan.intents[{idx}] must be an object.")
+                continue
+            action = item.get("action")
+            expires_turn = item.get("expires_turn")
+            reason = item.get("reason")
+            if (
+                isinstance(action, str)
+                and isinstance(expires_turn, int)
+                and not isinstance(expires_turn, bool)
+                and isinstance(reason, str)
+            ):
+                intents.append(Intent(action=action, expires_turn=expires_turn, reason=reason))
+            else:
+                errors.append(
+                    f"ERROR: plan.intents[{idx}] requires string action, integer expires_turn, and string reason."
+                )
+    else:
+        errors.append("ERROR: plan.intents must be a list of intent objects.")
+
+    return Plan(strategy=strategy, threats=threats, intents=intents, updated_turn=turn), errors
+
+
+def prune_expired_intents(plan: Plan, current_turn: int) -> Plan:
+    return Plan(
+        strategy=plan.strategy,
+        threats=list(plan.threats),
+        intents=[i for i in plan.intents if i.expires_turn >= current_turn],
+        updated_turn=plan.updated_turn,
+    )
+
+
+def build_user_message(obs: PlayerObservation, plan: Plan) -> str:
+    summary = compute_tactical_summary(obs)
+    plan_json = json.dumps(asdict(plan), separators=(",", ":"))
+    summary_json = json.dumps(summary, separators=(",", ":"))
+    obs_json = json.dumps(observation_to_dict(obs), separators=(",", ":"))
+    return (
+        f"Prior Plan:\n{plan_json}\n\nTactical Summary:\n{summary_json}\n\nObservation:\n{obs_json}"
+    )
+
+
+def _run_find_route(obs: PlayerObservation, payload: Any) -> tuple[str, bool]:
+    if not isinstance(payload, dict):
+        return json.dumps({"error": "find_route input must be an object."}), True
+    from_star = payload.get("from_star")
+    to_star = payload.get("to_star")
+    if not isinstance(from_star, str) or not isinstance(to_star, str):
+        return (
+            json.dumps({"error": "find_route requires string 'from_star' and 'to_star'."}),
+            True,
+        )
+    try:
+        route = find_safest_route(obs, from_star, to_star)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}), True
+    return json.dumps(asdict(route)), False
+
+
+def _run_simulate_combat(payload: Any) -> tuple[str, bool]:
+    if not isinstance(payload, dict):
+        return json.dumps({"error": "simulate_combat input must be an object."}), True
+    attacker_ships = payload.get("attacker_ships")
+    defender_ships = payload.get("defender_ships")
+    defender_is_npc = payload.get("defender_is_npc", False)
+    if (
+        isinstance(attacker_ships, bool)
+        or not isinstance(attacker_ships, int)
+        or isinstance(defender_ships, bool)
+        or not isinstance(defender_ships, int)
+    ):
+        return (
+            json.dumps(
+                {"error": "simulate_combat requires integer 'attacker_ships' and 'defender_ships'."}
+            ),
+            True,
+        )
+    result = simulate_combat(
+        attacker_ships=attacker_ships,
+        defender_ships=defender_ships,
+        defender_is_npc=bool(defender_is_npc),
+    )
+    return json.dumps(asdict(result)), False
+
+
+@dataclass
+class ToolResult:
+    content: str
+    is_error: bool
+
+
+@dataclass
+class FinalizedTurn:
+    """A terminal result. None orders indicate a malformed final submission."""
+
+    orders: list[Order] | None
+    plan: Plan | None
+
+
+def run_tool(
+    obs: PlayerObservation, name: str, payload: Any, *, is_last_round: bool
+) -> ToolResult | FinalizedTurn:
+    """Return feedback for another round or the turn's final orders and plan."""
+    if name == FIND_ROUTE_SPEC.name:
+        return ToolResult(*_run_find_route(obs, payload))
+    if name == SIMULATE_COMBAT_SPEC.name:
+        return ToolResult(*_run_simulate_combat(payload))
+    if name != FINALIZE_TURN_SPEC.name:
+        return ToolResult(json.dumps({"error": f"Unknown tool {name!r}."}), True)
+
+    if not isinstance(payload, dict):
+        hard_errors = ["ERROR: finalize_turn payload must be an object."]
+        warnings: list[str] = []
+        raw_orders: Any = None
+        parsed_plan: Plan | None = None
+    else:
+        raw_orders = payload.get("orders")
+        raw_plan = payload.get("plan")
+        parsed_plan, plan_errors = _parse_plan(raw_plan, obs.turn)
+        if not isinstance(raw_orders, list):
+            order_issues = ["ERROR: finalize_turn 'orders' must be a list."]
+        else:
+            order_issues = validate_candidate_orders(obs, raw_orders)
+        hard_errors = [m for m in order_issues if is_hard_order_error(m)] + plan_errors
+        warnings = [m for m in order_issues if not is_hard_order_error(m)]
+
+    if hard_errors and not is_last_round:
+        return ToolResult(
+            json.dumps({"status": "rejected", "errors": hard_errors, "warnings": warnings}),
+            True,
+        )
+
+    # On the last round, salvage legal orders and any parseable plan.
+    if not isinstance(raw_orders, list):
+        return FinalizedTurn(None, None)
+    return FinalizedTurn(_sanitize_orders(raw_orders, obs), parsed_plan)

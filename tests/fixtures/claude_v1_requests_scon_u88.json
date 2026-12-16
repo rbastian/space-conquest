@@ -1,0 +1,979 @@
+{
+ "tool_loop": [
+  {
+   "model": "claude-sonnet-5-5",
+   "max_tokens": 2048,
+   "system": [
+    {
+     "type": "text",
+     "text": "You are playing Space Conquest, a two-player simultaneous-turn 4X strategy game.\n\nCore Rules:\n- Map: 12x10 Chebyshev grid (`distance = max(|x1 - x2|, |y1 - y2|)`) with 18 stars (`A` through `R`).\n- Victory: Win combat at the enemy Home Star (simultaneous Home Star losses end in a draw; matches cap at 150 turns).\n- Turn Sequence & Orders: Orders submitted this turn deduct ships from origin stars and depart at the start of the next turn: fleets advance 1 parsec per turn and arrive before combat, rebellion checks, victory checks, and ship production.\n- Combat: Larger force wins and loses `ceil(loser / 2)` ships (`survivors = winner - ceil(loser / 2)`). Ties destroy both sides completely, leaving the star unowned.\n- Production & Rebellion: Non-home controlled stars left with `ships < base_ru` after orders and combat suffer a 50% rebellion risk before producing `+base_ru` ships (`base_ru` is 1..3; rebelling stars spawn `base_ru` rebel ships, revert to neutral defenders if rebels win or tie, and skip production). Your Home Star produces `+4` ships per turn and is immune to rebellion (`rebellion_min_garrison = 0`).\n- Hyperspace Risk: Fleets travel 1 parsec per turn with all-or-nothing cumulative hyperspace loss risk `min(0.02 * d * log2(d), 0.99)` over single-jump distance `d` (`2%` at `d = 1`, `16%` at `d = 4`, `39%` at `d = 7`, `48%` at `d = 8`). Route long-distance fleets through intermediate waypoint hops instead of high-risk long jumps.\n- Fog of War & Legality: Unvisited stars hide `owner`, `base_ru`, and `ships`. Visited stars not owned by `\"me\"` show `owner` (`\"opponent\"`, `\"npc\"`, or `null`) and `base_ru`, while `ships` is `null`. Issue orders only from controlled stars (`owner == \"me\"`) to distinct known star IDs with positive integer `ships`, never exceeding available ships at any origin star.\n\nTactical Summary Fields (provided each turn alongside your prior Plan and Observation):\n- `controlled_stars`: Each star you own with `ships`, `base_ru`, `rebellion_min_garrison` (`0` for home, `base_ru` for non-home), `safe_exportable_surplus` (`max(0, ships - rebellion_min_garrison)`), and `incoming_own_fleets` (`ships`, `eta_turn`, `turns_away`).\n- `enemy_home`: Star ID of the discovered enemy Home Star, or `null` if not yet discovered.\n- `enemy_stars`: Visited opponent stars with coordinates, `base_ru`, `is_home`, and `distance` from your nearest controlled star.\n- `npc_targets`: Visited NPC stars ranked highest `base_ru / distance` first for efficient economic expansion.\n- `expansion_candidates`: Unvisited stars ranked nearest first for safe local expansion.\n- `enemy_home_candidates`: Unvisited stars ranked closest to the corner opposite your Home Star for scouting the enemy Home Star.\n\nTools & Turn Workflow:\n- `find_route(from_star, to_star)`: Returns `hops` and `total_turns` for the route with the highest hyperspace `survival_prob`, preferring controlled waypoints on ties. `survival_prob` excludes combat. `combat_waypoints` lists intermediate stars you don't control, including unvisited stars. Plan for combat there before continuing.\n- `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).\n- `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget. Always end your turn by calling `finalize_turn`, even if your orders are empty.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prior Plan:\n{\"strategy\":\"expand\",\"threats\":[\"opponent at C\"],\"intents\":[{\"action\":\"attack\",\"expires_turn\":3,\"reason\":\"still live\"}],\"updated_turn\":2}\n\nTactical Summary:\n{\"controlled_stars\":[{\"star_id\":\"A\",\"ships\":10,\"base_ru\":4,\"rebellion_min_garrison\":0,\"safe_exportable_surplus\":10,\"incoming_own_fleets\":[]},{\"star_id\":\"B\",\"ships\":5,\"base_ru\":2,\"rebellion_min_garrison\":2,\"safe_exportable_surplus\":3,\"incoming_own_fleets\":[]}],\"enemy_home\":null,\"enemy_stars\":[{\"star_id\":\"C\",\"x\":5,\"y\":5,\"base_ru\":3,\"is_home\":false,\"distance\":4,\"nearest_controlled_star\":\"B\"}],\"npc_targets\":[],\"expansion_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"distance\":8,\"nearest_controlled_star\":\"B\"}],\"enemy_home_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"opposite_corner_distance\":2,\"distance\":8,\"nearest_controlled_star\":\"B\"}]}\n\nObservation:\n{\"turn\":3,\"player_id\":\"p1\",\"home_star\":\"A\",\"home_placement\":\"corners\",\"winner\":null,\"stars\":[{\"id\":\"A\",\"name\":\"A\",\"x\":0,\"y\":0,\"visited\":true,\"owner\":\"me\",\"base_ru\":4,\"ships\":10,\"is_home\":true},{\"id\":\"B\",\"name\":\"B\",\"x\":1,\"y\":1,\"visited\":true,\"owner\":\"me\",\"base_ru\":2,\"ships\":5,\"is_home\":false},{\"id\":\"C\",\"name\":\"C\",\"x\":5,\"y\":5,\"visited\":true,\"owner\":\"opponent\",\"base_ru\":3,\"ships\":null,\"is_home\":false},{\"id\":\"D\",\"name\":\"D\",\"x\":9,\"y\":8,\"visited\":false,\"owner\":null,\"base_ru\":null,\"ships\":null,\"is_home\":false}],\"fleets\":[],\"combats_last_turn\":[],\"rebellions_last_turn\":[],\"hyperspace_losses_last_turn\":[],\"order_errors\":[]}"
+    }
+   ],
+   "tools": [
+    {
+     "name": "find_route",
+     "description": "Find the route with the highest hyperspace survival and flag combat waypoints.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "from_star": {
+        "type": "string",
+        "description": "Origin star ID."
+       },
+       "to_star": {
+        "type": "string",
+        "description": "Destination star ID."
+       }
+      },
+      "required": [
+       "from_star",
+       "to_star"
+      ]
+     }
+    },
+    {
+     "name": "simulate_combat",
+     "description": "Simulate exact Space Conquest combat math for attacker vs defender ship counts.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "attacker_ships": {
+        "type": "integer",
+        "description": "Number of attacking ships."
+       },
+       "defender_ships": {
+        "type": "integer",
+        "description": "Number of defending ships."
+       }
+      },
+      "required": [
+       "attacker_ships",
+       "defender_ships"
+      ]
+     }
+    },
+    {
+     "name": "finalize_turn",
+     "description": "Validate and submit fleet movement orders and update the persistent multi-turn Plan.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "orders": {
+        "type": "array",
+        "description": "List of fleet movement orders from controlled stars.",
+        "items": {
+         "type": "object",
+         "properties": {
+          "from_star": {
+           "type": "string",
+           "description": "Origin star ID (must be owned by 'me')."
+          },
+          "to_star": {
+           "type": "string",
+           "description": "Destination star ID (must differ from from_star)."
+          },
+          "ships": {
+           "type": "integer",
+           "description": "Positive integer number of ships to dispatch."
+          }
+         },
+         "required": [
+          "from_star",
+          "to_star",
+          "ships"
+         ]
+        }
+       },
+       "plan": {
+        "type": "object",
+        "description": "Structured strategic plan persisted into future turns.",
+        "properties": {
+         "strategy": {
+          "type": "string",
+          "description": "High-level current strategic posture and objective."
+         },
+         "threats": {
+          "type": "array",
+          "description": "Observed or inferred enemy threats and garrison notes.",
+          "items": {
+           "type": "string"
+          }
+         },
+         "intents": {
+          "type": "array",
+          "description": "Active multi-turn operational intents with expiration turns.",
+          "items": {
+           "type": "object",
+           "properties": {
+            "action": {
+             "type": "string",
+             "description": "Operational action label (e.g. stage, scout, attack)."
+            },
+            "expires_turn": {
+             "type": "integer",
+             "description": "Last turn on which this intent remains active."
+            },
+            "reason": {
+             "type": "string",
+             "description": "Why this intent is active and what completes it."
+            }
+           },
+           "required": [
+            "action",
+            "expires_turn",
+            "reason"
+           ]
+          }
+         }
+        },
+        "required": [
+         "strategy",
+         "threats",
+         "intents"
+        ]
+       }
+      },
+      "required": [
+       "orders",
+       "plan"
+      ]
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "auto"
+   }
+  },
+  {
+   "model": "claude-sonnet-5-5",
+   "max_tokens": 2048,
+   "system": [
+    {
+     "type": "text",
+     "text": "You are playing Space Conquest, a two-player simultaneous-turn 4X strategy game.\n\nCore Rules:\n- Map: 12x10 Chebyshev grid (`distance = max(|x1 - x2|, |y1 - y2|)`) with 18 stars (`A` through `R`).\n- Victory: Win combat at the enemy Home Star (simultaneous Home Star losses end in a draw; matches cap at 150 turns).\n- Turn Sequence & Orders: Orders submitted this turn deduct ships from origin stars and depart at the start of the next turn: fleets advance 1 parsec per turn and arrive before combat, rebellion checks, victory checks, and ship production.\n- Combat: Larger force wins and loses `ceil(loser / 2)` ships (`survivors = winner - ceil(loser / 2)`). Ties destroy both sides completely, leaving the star unowned.\n- Production & Rebellion: Non-home controlled stars left with `ships < base_ru` after orders and combat suffer a 50% rebellion risk before producing `+base_ru` ships (`base_ru` is 1..3; rebelling stars spawn `base_ru` rebel ships, revert to neutral defenders if rebels win or tie, and skip production). Your Home Star produces `+4` ships per turn and is immune to rebellion (`rebellion_min_garrison = 0`).\n- Hyperspace Risk: Fleets travel 1 parsec per turn with all-or-nothing cumulative hyperspace loss risk `min(0.02 * d * log2(d), 0.99)` over single-jump distance `d` (`2%` at `d = 1`, `16%` at `d = 4`, `39%` at `d = 7`, `48%` at `d = 8`). Route long-distance fleets through intermediate waypoint hops instead of high-risk long jumps.\n- Fog of War & Legality: Unvisited stars hide `owner`, `base_ru`, and `ships`. Visited stars not owned by `\"me\"` show `owner` (`\"opponent\"`, `\"npc\"`, or `null`) and `base_ru`, while `ships` is `null`. Issue orders only from controlled stars (`owner == \"me\"`) to distinct known star IDs with positive integer `ships`, never exceeding available ships at any origin star.\n\nTactical Summary Fields (provided each turn alongside your prior Plan and Observation):\n- `controlled_stars`: Each star you own with `ships`, `base_ru`, `rebellion_min_garrison` (`0` for home, `base_ru` for non-home), `safe_exportable_surplus` (`max(0, ships - rebellion_min_garrison)`), and `incoming_own_fleets` (`ships`, `eta_turn`, `turns_away`).\n- `enemy_home`: Star ID of the discovered enemy Home Star, or `null` if not yet discovered.\n- `enemy_stars`: Visited opponent stars with coordinates, `base_ru`, `is_home`, and `distance` from your nearest controlled star.\n- `npc_targets`: Visited NPC stars ranked highest `base_ru / distance` first for efficient economic expansion.\n- `expansion_candidates`: Unvisited stars ranked nearest first for safe local expansion.\n- `enemy_home_candidates`: Unvisited stars ranked closest to the corner opposite your Home Star for scouting the enemy Home Star.\n\nTools & Turn Workflow:\n- `find_route(from_star, to_star)`: Returns `hops` and `total_turns` for the route with the highest hyperspace `survival_prob`, preferring controlled waypoints on ties. `survival_prob` excludes combat. `combat_waypoints` lists intermediate stars you don't control, including unvisited stars. Plan for combat there before continuing.\n- `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).\n- `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget. Always end your turn by calling `finalize_turn`, even if your orders are empty.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prior Plan:\n{\"strategy\":\"expand\",\"threats\":[\"opponent at C\"],\"intents\":[{\"action\":\"attack\",\"expires_turn\":3,\"reason\":\"still live\"}],\"updated_turn\":2}\n\nTactical Summary:\n{\"controlled_stars\":[{\"star_id\":\"A\",\"ships\":10,\"base_ru\":4,\"rebellion_min_garrison\":0,\"safe_exportable_surplus\":10,\"incoming_own_fleets\":[]},{\"star_id\":\"B\",\"ships\":5,\"base_ru\":2,\"rebellion_min_garrison\":2,\"safe_exportable_surplus\":3,\"incoming_own_fleets\":[]}],\"enemy_home\":null,\"enemy_stars\":[{\"star_id\":\"C\",\"x\":5,\"y\":5,\"base_ru\":3,\"is_home\":false,\"distance\":4,\"nearest_controlled_star\":\"B\"}],\"npc_targets\":[],\"expansion_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"distance\":8,\"nearest_controlled_star\":\"B\"}],\"enemy_home_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"opposite_corner_distance\":2,\"distance\":8,\"nearest_controlled_star\":\"B\"}]}\n\nObservation:\n{\"turn\":3,\"player_id\":\"p1\",\"home_star\":\"A\",\"home_placement\":\"corners\",\"winner\":null,\"stars\":[{\"id\":\"A\",\"name\":\"A\",\"x\":0,\"y\":0,\"visited\":true,\"owner\":\"me\",\"base_ru\":4,\"ships\":10,\"is_home\":true},{\"id\":\"B\",\"name\":\"B\",\"x\":1,\"y\":1,\"visited\":true,\"owner\":\"me\",\"base_ru\":2,\"ships\":5,\"is_home\":false},{\"id\":\"C\",\"name\":\"C\",\"x\":5,\"y\":5,\"visited\":true,\"owner\":\"opponent\",\"base_ru\":3,\"ships\":null,\"is_home\":false},{\"id\":\"D\",\"name\":\"D\",\"x\":9,\"y\":8,\"visited\":false,\"owner\":null,\"base_ru\":null,\"ships\":null,\"is_home\":false}],\"fleets\":[],\"combats_last_turn\":[],\"rebellions_last_turn\":[],\"hyperspace_losses_last_turn\":[],\"order_errors\":[]}"
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "t_route",
+       "name": "find_route",
+       "input": {
+        "from_star": "A",
+        "to_star": "C"
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "t_route_bad",
+       "name": "find_route",
+       "input": {
+        "from_star": "A",
+        "to_star": "NOPE"
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "t_sim",
+       "name": "simulate_combat",
+       "input": {
+        "attacker_ships": 8,
+        "defender_ships": 3
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "t_sim_bad",
+       "name": "simulate_combat",
+       "input": {
+        "attacker_ships": "8",
+        "defender_ships": 3
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "t_unknown",
+       "name": "mystery",
+       "input": {}
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_route",
+       "content": "{\"hops\": [\"B\", \"C\"], \"total_turns\": 5, \"survival_prob\": 0.8231999999999999, \"combat_waypoints\": []}"
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_route_bad",
+       "content": "{\"error\": \"Unknown destination star ID: NOPE\"}",
+       "is_error": true
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_sim",
+       "content": "{\"winner\": \"attacker\", \"attacker_losses\": 2, \"defender_losses\": 3, \"attacker_survivors\": 6, \"defender_survivors\": 0}"
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_sim_bad",
+       "content": "{\"error\": \"simulate_combat requires integer 'attacker_ships' and 'defender_ships'.\"}",
+       "is_error": true
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_unknown",
+       "content": "{\"error\": \"Unknown tool 'mystery'.\"}",
+       "is_error": true
+      }
+     ]
+    }
+   ],
+   "tools": [
+    {
+     "name": "find_route",
+     "description": "Find the route with the highest hyperspace survival and flag combat waypoints.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "from_star": {
+        "type": "string",
+        "description": "Origin star ID."
+       },
+       "to_star": {
+        "type": "string",
+        "description": "Destination star ID."
+       }
+      },
+      "required": [
+       "from_star",
+       "to_star"
+      ]
+     }
+    },
+    {
+     "name": "simulate_combat",
+     "description": "Simulate exact Space Conquest combat math for attacker vs defender ship counts.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "attacker_ships": {
+        "type": "integer",
+        "description": "Number of attacking ships."
+       },
+       "defender_ships": {
+        "type": "integer",
+        "description": "Number of defending ships."
+       }
+      },
+      "required": [
+       "attacker_ships",
+       "defender_ships"
+      ]
+     }
+    },
+    {
+     "name": "finalize_turn",
+     "description": "Validate and submit fleet movement orders and update the persistent multi-turn Plan.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "orders": {
+        "type": "array",
+        "description": "List of fleet movement orders from controlled stars.",
+        "items": {
+         "type": "object",
+         "properties": {
+          "from_star": {
+           "type": "string",
+           "description": "Origin star ID (must be owned by 'me')."
+          },
+          "to_star": {
+           "type": "string",
+           "description": "Destination star ID (must differ from from_star)."
+          },
+          "ships": {
+           "type": "integer",
+           "description": "Positive integer number of ships to dispatch."
+          }
+         },
+         "required": [
+          "from_star",
+          "to_star",
+          "ships"
+         ]
+        }
+       },
+       "plan": {
+        "type": "object",
+        "description": "Structured strategic plan persisted into future turns.",
+        "properties": {
+         "strategy": {
+          "type": "string",
+          "description": "High-level current strategic posture and objective."
+         },
+         "threats": {
+          "type": "array",
+          "description": "Observed or inferred enemy threats and garrison notes.",
+          "items": {
+           "type": "string"
+          }
+         },
+         "intents": {
+          "type": "array",
+          "description": "Active multi-turn operational intents with expiration turns.",
+          "items": {
+           "type": "object",
+           "properties": {
+            "action": {
+             "type": "string",
+             "description": "Operational action label (e.g. stage, scout, attack)."
+            },
+            "expires_turn": {
+             "type": "integer",
+             "description": "Last turn on which this intent remains active."
+            },
+            "reason": {
+             "type": "string",
+             "description": "Why this intent is active and what completes it."
+            }
+           },
+           "required": [
+            "action",
+            "expires_turn",
+            "reason"
+           ]
+          }
+         }
+        },
+        "required": [
+         "strategy",
+         "threats",
+         "intents"
+        ]
+       }
+      },
+      "required": [
+       "orders",
+       "plan"
+      ]
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "auto"
+   }
+  },
+  {
+   "model": "claude-sonnet-5-5",
+   "max_tokens": 2048,
+   "system": [
+    {
+     "type": "text",
+     "text": "You are playing Space Conquest, a two-player simultaneous-turn 4X strategy game.\n\nCore Rules:\n- Map: 12x10 Chebyshev grid (`distance = max(|x1 - x2|, |y1 - y2|)`) with 18 stars (`A` through `R`).\n- Victory: Win combat at the enemy Home Star (simultaneous Home Star losses end in a draw; matches cap at 150 turns).\n- Turn Sequence & Orders: Orders submitted this turn deduct ships from origin stars and depart at the start of the next turn: fleets advance 1 parsec per turn and arrive before combat, rebellion checks, victory checks, and ship production.\n- Combat: Larger force wins and loses `ceil(loser / 2)` ships (`survivors = winner - ceil(loser / 2)`). Ties destroy both sides completely, leaving the star unowned.\n- Production & Rebellion: Non-home controlled stars left with `ships < base_ru` after orders and combat suffer a 50% rebellion risk before producing `+base_ru` ships (`base_ru` is 1..3; rebelling stars spawn `base_ru` rebel ships, revert to neutral defenders if rebels win or tie, and skip production). Your Home Star produces `+4` ships per turn and is immune to rebellion (`rebellion_min_garrison = 0`).\n- Hyperspace Risk: Fleets travel 1 parsec per turn with all-or-nothing cumulative hyperspace loss risk `min(0.02 * d * log2(d), 0.99)` over single-jump distance `d` (`2%` at `d = 1`, `16%` at `d = 4`, `39%` at `d = 7`, `48%` at `d = 8`). Route long-distance fleets through intermediate waypoint hops instead of high-risk long jumps.\n- Fog of War & Legality: Unvisited stars hide `owner`, `base_ru`, and `ships`. Visited stars not owned by `\"me\"` show `owner` (`\"opponent\"`, `\"npc\"`, or `null`) and `base_ru`, while `ships` is `null`. Issue orders only from controlled stars (`owner == \"me\"`) to distinct known star IDs with positive integer `ships`, never exceeding available ships at any origin star.\n\nTactical Summary Fields (provided each turn alongside your prior Plan and Observation):\n- `controlled_stars`: Each star you own with `ships`, `base_ru`, `rebellion_min_garrison` (`0` for home, `base_ru` for non-home), `safe_exportable_surplus` (`max(0, ships - rebellion_min_garrison)`), and `incoming_own_fleets` (`ships`, `eta_turn`, `turns_away`).\n- `enemy_home`: Star ID of the discovered enemy Home Star, or `null` if not yet discovered.\n- `enemy_stars`: Visited opponent stars with coordinates, `base_ru`, `is_home`, and `distance` from your nearest controlled star.\n- `npc_targets`: Visited NPC stars ranked highest `base_ru / distance` first for efficient economic expansion.\n- `expansion_candidates`: Unvisited stars ranked nearest first for safe local expansion.\n- `enemy_home_candidates`: Unvisited stars ranked closest to the corner opposite your Home Star for scouting the enemy Home Star.\n\nTools & Turn Workflow:\n- `find_route(from_star, to_star)`: Returns `hops` and `total_turns` for the route with the highest hyperspace `survival_prob`, preferring controlled waypoints on ties. `survival_prob` excludes combat. `combat_waypoints` lists intermediate stars you don't control, including unvisited stars. Plan for combat there before continuing.\n- `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).\n- `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget. Always end your turn by calling `finalize_turn`, even if your orders are empty.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prior Plan:\n{\"strategy\":\"expand\",\"threats\":[\"opponent at C\"],\"intents\":[{\"action\":\"attack\",\"expires_turn\":3,\"reason\":\"still live\"}],\"updated_turn\":2}\n\nTactical Summary:\n{\"controlled_stars\":[{\"star_id\":\"A\",\"ships\":10,\"base_ru\":4,\"rebellion_min_garrison\":0,\"safe_exportable_surplus\":10,\"incoming_own_fleets\":[]},{\"star_id\":\"B\",\"ships\":5,\"base_ru\":2,\"rebellion_min_garrison\":2,\"safe_exportable_surplus\":3,\"incoming_own_fleets\":[]}],\"enemy_home\":null,\"enemy_stars\":[{\"star_id\":\"C\",\"x\":5,\"y\":5,\"base_ru\":3,\"is_home\":false,\"distance\":4,\"nearest_controlled_star\":\"B\"}],\"npc_targets\":[],\"expansion_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"distance\":8,\"nearest_controlled_star\":\"B\"}],\"enemy_home_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"opposite_corner_distance\":2,\"distance\":8,\"nearest_controlled_star\":\"B\"}]}\n\nObservation:\n{\"turn\":3,\"player_id\":\"p1\",\"home_star\":\"A\",\"home_placement\":\"corners\",\"winner\":null,\"stars\":[{\"id\":\"A\",\"name\":\"A\",\"x\":0,\"y\":0,\"visited\":true,\"owner\":\"me\",\"base_ru\":4,\"ships\":10,\"is_home\":true},{\"id\":\"B\",\"name\":\"B\",\"x\":1,\"y\":1,\"visited\":true,\"owner\":\"me\",\"base_ru\":2,\"ships\":5,\"is_home\":false},{\"id\":\"C\",\"name\":\"C\",\"x\":5,\"y\":5,\"visited\":true,\"owner\":\"opponent\",\"base_ru\":3,\"ships\":null,\"is_home\":false},{\"id\":\"D\",\"name\":\"D\",\"x\":9,\"y\":8,\"visited\":false,\"owner\":null,\"base_ru\":null,\"ships\":null,\"is_home\":false}],\"fleets\":[],\"combats_last_turn\":[],\"rebellions_last_turn\":[],\"hyperspace_losses_last_turn\":[],\"order_errors\":[]}"
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "t_route",
+       "name": "find_route",
+       "input": {
+        "from_star": "A",
+        "to_star": "C"
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "t_route_bad",
+       "name": "find_route",
+       "input": {
+        "from_star": "A",
+        "to_star": "NOPE"
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "t_sim",
+       "name": "simulate_combat",
+       "input": {
+        "attacker_ships": 8,
+        "defender_ships": 3
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "t_sim_bad",
+       "name": "simulate_combat",
+       "input": {
+        "attacker_ships": "8",
+        "defender_ships": 3
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "t_unknown",
+       "name": "mystery",
+       "input": {}
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_route",
+       "content": "{\"hops\": [\"B\", \"C\"], \"total_turns\": 5, \"survival_prob\": 0.8231999999999999, \"combat_waypoints\": []}"
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_route_bad",
+       "content": "{\"error\": \"Unknown destination star ID: NOPE\"}",
+       "is_error": true
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_sim",
+       "content": "{\"winner\": \"attacker\", \"attacker_losses\": 2, \"defender_losses\": 3, \"attacker_survivors\": 6, \"defender_survivors\": 0}"
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_sim_bad",
+       "content": "{\"error\": \"simulate_combat requires integer 'attacker_ships' and 'defender_ships'.\"}",
+       "is_error": true
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "t_unknown",
+       "content": "{\"error\": \"Unknown tool 'mystery'.\"}",
+       "is_error": true
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "toolu_final",
+       "name": "finalize_turn",
+       "input": {
+        "orders": [
+         {
+          "from_star": "A",
+          "to_star": "C",
+          "ships": 99
+         }
+        ],
+        "plan": {
+         "strategy": "",
+         "threats": [],
+         "intents": []
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_final",
+       "content": "{\"status\": \"rejected\", \"errors\": [\"ERROR: Over-committed origin star A: ordered 99 ships, only 10 available.\"], \"warnings\": []}",
+       "is_error": true
+      }
+     ]
+    }
+   ],
+   "tools": [
+    {
+     "name": "find_route",
+     "description": "Find the route with the highest hyperspace survival and flag combat waypoints.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "from_star": {
+        "type": "string",
+        "description": "Origin star ID."
+       },
+       "to_star": {
+        "type": "string",
+        "description": "Destination star ID."
+       }
+      },
+      "required": [
+       "from_star",
+       "to_star"
+      ]
+     }
+    },
+    {
+     "name": "simulate_combat",
+     "description": "Simulate exact Space Conquest combat math for attacker vs defender ship counts.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "attacker_ships": {
+        "type": "integer",
+        "description": "Number of attacking ships."
+       },
+       "defender_ships": {
+        "type": "integer",
+        "description": "Number of defending ships."
+       }
+      },
+      "required": [
+       "attacker_ships",
+       "defender_ships"
+      ]
+     }
+    },
+    {
+     "name": "finalize_turn",
+     "description": "Validate and submit fleet movement orders and update the persistent multi-turn Plan.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "orders": {
+        "type": "array",
+        "description": "List of fleet movement orders from controlled stars.",
+        "items": {
+         "type": "object",
+         "properties": {
+          "from_star": {
+           "type": "string",
+           "description": "Origin star ID (must be owned by 'me')."
+          },
+          "to_star": {
+           "type": "string",
+           "description": "Destination star ID (must differ from from_star)."
+          },
+          "ships": {
+           "type": "integer",
+           "description": "Positive integer number of ships to dispatch."
+          }
+         },
+         "required": [
+          "from_star",
+          "to_star",
+          "ships"
+         ]
+        }
+       },
+       "plan": {
+        "type": "object",
+        "description": "Structured strategic plan persisted into future turns.",
+        "properties": {
+         "strategy": {
+          "type": "string",
+          "description": "High-level current strategic posture and objective."
+         },
+         "threats": {
+          "type": "array",
+          "description": "Observed or inferred enemy threats and garrison notes.",
+          "items": {
+           "type": "string"
+          }
+         },
+         "intents": {
+          "type": "array",
+          "description": "Active multi-turn operational intents with expiration turns.",
+          "items": {
+           "type": "object",
+           "properties": {
+            "action": {
+             "type": "string",
+             "description": "Operational action label (e.g. stage, scout, attack)."
+            },
+            "expires_turn": {
+             "type": "integer",
+             "description": "Last turn on which this intent remains active."
+            },
+            "reason": {
+             "type": "string",
+             "description": "Why this intent is active and what completes it."
+            }
+           },
+           "required": [
+            "action",
+            "expires_turn",
+            "reason"
+           ]
+          }
+         }
+        },
+        "required": [
+         "strategy",
+         "threats",
+         "intents"
+        ]
+       }
+      },
+      "required": [
+       "orders",
+       "plan"
+      ]
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "auto"
+   }
+  }
+ ],
+ "nudge": [
+  {
+   "model": "claude-sonnet-5-5",
+   "max_tokens": 2048,
+   "system": [
+    {
+     "type": "text",
+     "text": "You are playing Space Conquest, a two-player simultaneous-turn 4X strategy game.\n\nCore Rules:\n- Map: 12x10 Chebyshev grid (`distance = max(|x1 - x2|, |y1 - y2|)`) with 18 stars (`A` through `R`).\n- Victory: Win combat at the enemy Home Star (simultaneous Home Star losses end in a draw; matches cap at 150 turns).\n- Turn Sequence & Orders: Orders submitted this turn deduct ships from origin stars and depart at the start of the next turn: fleets advance 1 parsec per turn and arrive before combat, rebellion checks, victory checks, and ship production.\n- Combat: Larger force wins and loses `ceil(loser / 2)` ships (`survivors = winner - ceil(loser / 2)`). Ties destroy both sides completely, leaving the star unowned.\n- Production & Rebellion: Non-home controlled stars left with `ships < base_ru` after orders and combat suffer a 50% rebellion risk before producing `+base_ru` ships (`base_ru` is 1..3; rebelling stars spawn `base_ru` rebel ships, revert to neutral defenders if rebels win or tie, and skip production). Your Home Star produces `+4` ships per turn and is immune to rebellion (`rebellion_min_garrison = 0`).\n- Hyperspace Risk: Fleets travel 1 parsec per turn with all-or-nothing cumulative hyperspace loss risk `min(0.02 * d * log2(d), 0.99)` over single-jump distance `d` (`2%` at `d = 1`, `16%` at `d = 4`, `39%` at `d = 7`, `48%` at `d = 8`). Route long-distance fleets through intermediate waypoint hops instead of high-risk long jumps.\n- Fog of War & Legality: Unvisited stars hide `owner`, `base_ru`, and `ships`. Visited stars not owned by `\"me\"` show `owner` (`\"opponent\"`, `\"npc\"`, or `null`) and `base_ru`, while `ships` is `null`. Issue orders only from controlled stars (`owner == \"me\"`) to distinct known star IDs with positive integer `ships`, never exceeding available ships at any origin star.\n\nTactical Summary Fields (provided each turn alongside your prior Plan and Observation):\n- `controlled_stars`: Each star you own with `ships`, `base_ru`, `rebellion_min_garrison` (`0` for home, `base_ru` for non-home), `safe_exportable_surplus` (`max(0, ships - rebellion_min_garrison)`), and `incoming_own_fleets` (`ships`, `eta_turn`, `turns_away`).\n- `enemy_home`: Star ID of the discovered enemy Home Star, or `null` if not yet discovered.\n- `enemy_stars`: Visited opponent stars with coordinates, `base_ru`, `is_home`, and `distance` from your nearest controlled star.\n- `npc_targets`: Visited NPC stars ranked highest `base_ru / distance` first for efficient economic expansion.\n- `expansion_candidates`: Unvisited stars ranked nearest first for safe local expansion.\n- `enemy_home_candidates`: Unvisited stars ranked closest to the corner opposite your Home Star for scouting the enemy Home Star.\n\nTools & Turn Workflow:\n- `find_route(from_star, to_star)`: Returns `hops` and `total_turns` for the route with the highest hyperspace `survival_prob`, preferring controlled waypoints on ties. `survival_prob` excludes combat. `combat_waypoints` lists intermediate stars you don't control, including unvisited stars. Plan for combat there before continuing.\n- `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).\n- `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget. Always end your turn by calling `finalize_turn`, even if your orders are empty.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prior Plan:\n{\"strategy\":\"expand\",\"threats\":[\"opponent at C\"],\"intents\":[{\"action\":\"attack\",\"expires_turn\":3,\"reason\":\"still live\"}],\"updated_turn\":2}\n\nTactical Summary:\n{\"controlled_stars\":[{\"star_id\":\"A\",\"ships\":10,\"base_ru\":4,\"rebellion_min_garrison\":0,\"safe_exportable_surplus\":10,\"incoming_own_fleets\":[]},{\"star_id\":\"B\",\"ships\":5,\"base_ru\":2,\"rebellion_min_garrison\":2,\"safe_exportable_surplus\":3,\"incoming_own_fleets\":[]}],\"enemy_home\":null,\"enemy_stars\":[{\"star_id\":\"C\",\"x\":5,\"y\":5,\"base_ru\":3,\"is_home\":false,\"distance\":4,\"nearest_controlled_star\":\"B\"}],\"npc_targets\":[],\"expansion_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"distance\":8,\"nearest_controlled_star\":\"B\"}],\"enemy_home_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"opposite_corner_distance\":2,\"distance\":8,\"nearest_controlled_star\":\"B\"}]}\n\nObservation:\n{\"turn\":3,\"player_id\":\"p1\",\"home_star\":\"A\",\"home_placement\":\"corners\",\"winner\":null,\"stars\":[{\"id\":\"A\",\"name\":\"A\",\"x\":0,\"y\":0,\"visited\":true,\"owner\":\"me\",\"base_ru\":4,\"ships\":10,\"is_home\":true},{\"id\":\"B\",\"name\":\"B\",\"x\":1,\"y\":1,\"visited\":true,\"owner\":\"me\",\"base_ru\":2,\"ships\":5,\"is_home\":false},{\"id\":\"C\",\"name\":\"C\",\"x\":5,\"y\":5,\"visited\":true,\"owner\":\"opponent\",\"base_ru\":3,\"ships\":null,\"is_home\":false},{\"id\":\"D\",\"name\":\"D\",\"x\":9,\"y\":8,\"visited\":false,\"owner\":null,\"base_ru\":null,\"ships\":null,\"is_home\":false}],\"fleets\":[],\"combats_last_turn\":[],\"rebellions_last_turn\":[],\"hyperspace_losses_last_turn\":[],\"order_errors\":[]}"
+    }
+   ],
+   "tools": [
+    {
+     "name": "find_route",
+     "description": "Find the route with the highest hyperspace survival and flag combat waypoints.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "from_star": {
+        "type": "string",
+        "description": "Origin star ID."
+       },
+       "to_star": {
+        "type": "string",
+        "description": "Destination star ID."
+       }
+      },
+      "required": [
+       "from_star",
+       "to_star"
+      ]
+     }
+    },
+    {
+     "name": "simulate_combat",
+     "description": "Simulate exact Space Conquest combat math for attacker vs defender ship counts.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "attacker_ships": {
+        "type": "integer",
+        "description": "Number of attacking ships."
+       },
+       "defender_ships": {
+        "type": "integer",
+        "description": "Number of defending ships."
+       }
+      },
+      "required": [
+       "attacker_ships",
+       "defender_ships"
+      ]
+     }
+    },
+    {
+     "name": "finalize_turn",
+     "description": "Validate and submit fleet movement orders and update the persistent multi-turn Plan.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "orders": {
+        "type": "array",
+        "description": "List of fleet movement orders from controlled stars.",
+        "items": {
+         "type": "object",
+         "properties": {
+          "from_star": {
+           "type": "string",
+           "description": "Origin star ID (must be owned by 'me')."
+          },
+          "to_star": {
+           "type": "string",
+           "description": "Destination star ID (must differ from from_star)."
+          },
+          "ships": {
+           "type": "integer",
+           "description": "Positive integer number of ships to dispatch."
+          }
+         },
+         "required": [
+          "from_star",
+          "to_star",
+          "ships"
+         ]
+        }
+       },
+       "plan": {
+        "type": "object",
+        "description": "Structured strategic plan persisted into future turns.",
+        "properties": {
+         "strategy": {
+          "type": "string",
+          "description": "High-level current strategic posture and objective."
+         },
+         "threats": {
+          "type": "array",
+          "description": "Observed or inferred enemy threats and garrison notes.",
+          "items": {
+           "type": "string"
+          }
+         },
+         "intents": {
+          "type": "array",
+          "description": "Active multi-turn operational intents with expiration turns.",
+          "items": {
+           "type": "object",
+           "properties": {
+            "action": {
+             "type": "string",
+             "description": "Operational action label (e.g. stage, scout, attack)."
+            },
+            "expires_turn": {
+             "type": "integer",
+             "description": "Last turn on which this intent remains active."
+            },
+            "reason": {
+             "type": "string",
+             "description": "Why this intent is active and what completes it."
+            }
+           },
+           "required": [
+            "action",
+            "expires_turn",
+            "reason"
+           ]
+          }
+         }
+        },
+        "required": [
+         "strategy",
+         "threats",
+         "intents"
+        ]
+       }
+      },
+      "required": [
+       "orders",
+       "plan"
+      ]
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "auto"
+   }
+  },
+  {
+   "model": "claude-sonnet-5-5",
+   "max_tokens": 2048,
+   "system": [
+    {
+     "type": "text",
+     "text": "You are playing Space Conquest, a two-player simultaneous-turn 4X strategy game.\n\nCore Rules:\n- Map: 12x10 Chebyshev grid (`distance = max(|x1 - x2|, |y1 - y2|)`) with 18 stars (`A` through `R`).\n- Victory: Win combat at the enemy Home Star (simultaneous Home Star losses end in a draw; matches cap at 150 turns).\n- Turn Sequence & Orders: Orders submitted this turn deduct ships from origin stars and depart at the start of the next turn: fleets advance 1 parsec per turn and arrive before combat, rebellion checks, victory checks, and ship production.\n- Combat: Larger force wins and loses `ceil(loser / 2)` ships (`survivors = winner - ceil(loser / 2)`). Ties destroy both sides completely, leaving the star unowned.\n- Production & Rebellion: Non-home controlled stars left with `ships < base_ru` after orders and combat suffer a 50% rebellion risk before producing `+base_ru` ships (`base_ru` is 1..3; rebelling stars spawn `base_ru` rebel ships, revert to neutral defenders if rebels win or tie, and skip production). Your Home Star produces `+4` ships per turn and is immune to rebellion (`rebellion_min_garrison = 0`).\n- Hyperspace Risk: Fleets travel 1 parsec per turn with all-or-nothing cumulative hyperspace loss risk `min(0.02 * d * log2(d), 0.99)` over single-jump distance `d` (`2%` at `d = 1`, `16%` at `d = 4`, `39%` at `d = 7`, `48%` at `d = 8`). Route long-distance fleets through intermediate waypoint hops instead of high-risk long jumps.\n- Fog of War & Legality: Unvisited stars hide `owner`, `base_ru`, and `ships`. Visited stars not owned by `\"me\"` show `owner` (`\"opponent\"`, `\"npc\"`, or `null`) and `base_ru`, while `ships` is `null`. Issue orders only from controlled stars (`owner == \"me\"`) to distinct known star IDs with positive integer `ships`, never exceeding available ships at any origin star.\n\nTactical Summary Fields (provided each turn alongside your prior Plan and Observation):\n- `controlled_stars`: Each star you own with `ships`, `base_ru`, `rebellion_min_garrison` (`0` for home, `base_ru` for non-home), `safe_exportable_surplus` (`max(0, ships - rebellion_min_garrison)`), and `incoming_own_fleets` (`ships`, `eta_turn`, `turns_away`).\n- `enemy_home`: Star ID of the discovered enemy Home Star, or `null` if not yet discovered.\n- `enemy_stars`: Visited opponent stars with coordinates, `base_ru`, `is_home`, and `distance` from your nearest controlled star.\n- `npc_targets`: Visited NPC stars ranked highest `base_ru / distance` first for efficient economic expansion.\n- `expansion_candidates`: Unvisited stars ranked nearest first for safe local expansion.\n- `enemy_home_candidates`: Unvisited stars ranked closest to the corner opposite your Home Star for scouting the enemy Home Star.\n\nTools & Turn Workflow:\n- `find_route(from_star, to_star)`: Returns `hops` and `total_turns` for the route with the highest hyperspace `survival_prob`, preferring controlled waypoints on ties. `survival_prob` excludes combat. `combat_waypoints` lists intermediate stars you don't control, including unvisited stars. Plan for combat there before continuing.\n- `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).\n- `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget. Always end your turn by calling `finalize_turn`, even if your orders are empty.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Prior Plan:\n{\"strategy\":\"expand\",\"threats\":[\"opponent at C\"],\"intents\":[{\"action\":\"attack\",\"expires_turn\":3,\"reason\":\"still live\"}],\"updated_turn\":2}\n\nTactical Summary:\n{\"controlled_stars\":[{\"star_id\":\"A\",\"ships\":10,\"base_ru\":4,\"rebellion_min_garrison\":0,\"safe_exportable_surplus\":10,\"incoming_own_fleets\":[]},{\"star_id\":\"B\",\"ships\":5,\"base_ru\":2,\"rebellion_min_garrison\":2,\"safe_exportable_surplus\":3,\"incoming_own_fleets\":[]}],\"enemy_home\":null,\"enemy_stars\":[{\"star_id\":\"C\",\"x\":5,\"y\":5,\"base_ru\":3,\"is_home\":false,\"distance\":4,\"nearest_controlled_star\":\"B\"}],\"npc_targets\":[],\"expansion_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"distance\":8,\"nearest_controlled_star\":\"B\"}],\"enemy_home_candidates\":[{\"star_id\":\"D\",\"x\":9,\"y\":8,\"opposite_corner_distance\":2,\"distance\":8,\"nearest_controlled_star\":\"B\"}]}\n\nObservation:\n{\"turn\":3,\"player_id\":\"p1\",\"home_star\":\"A\",\"home_placement\":\"corners\",\"winner\":null,\"stars\":[{\"id\":\"A\",\"name\":\"A\",\"x\":0,\"y\":0,\"visited\":true,\"owner\":\"me\",\"base_ru\":4,\"ships\":10,\"is_home\":true},{\"id\":\"B\",\"name\":\"B\",\"x\":1,\"y\":1,\"visited\":true,\"owner\":\"me\",\"base_ru\":2,\"ships\":5,\"is_home\":false},{\"id\":\"C\",\"name\":\"C\",\"x\":5,\"y\":5,\"visited\":true,\"owner\":\"opponent\",\"base_ru\":3,\"ships\":null,\"is_home\":false},{\"id\":\"D\",\"name\":\"D\",\"x\":9,\"y\":8,\"visited\":false,\"owner\":null,\"base_ru\":null,\"ships\":null,\"is_home\":false}],\"fleets\":[],\"combats_last_turn\":[],\"rebellions_last_turn\":[],\"hyperspace_losses_last_turn\":[],\"order_errors\":[]}"
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "Thinking."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "Please call finalize_turn now with your orders."
+    }
+   ],
+   "tools": [
+    {
+     "name": "find_route",
+     "description": "Find the route with the highest hyperspace survival and flag combat waypoints.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "from_star": {
+        "type": "string",
+        "description": "Origin star ID."
+       },
+       "to_star": {
+        "type": "string",
+        "description": "Destination star ID."
+       }
+      },
+      "required": [
+       "from_star",
+       "to_star"
+      ]
+     }
+    },
+    {
+     "name": "simulate_combat",
+     "description": "Simulate exact Space Conquest combat math for attacker vs defender ship counts.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "attacker_ships": {
+        "type": "integer",
+        "description": "Number of attacking ships."
+       },
+       "defender_ships": {
+        "type": "integer",
+        "description": "Number of defending ships."
+       }
+      },
+      "required": [
+       "attacker_ships",
+       "defender_ships"
+      ]
+     }
+    },
+    {
+     "name": "finalize_turn",
+     "description": "Validate and submit fleet movement orders and update the persistent multi-turn Plan.",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "orders": {
+        "type": "array",
+        "description": "List of fleet movement orders from controlled stars.",
+        "items": {
+         "type": "object",
+         "properties": {
+          "from_star": {
+           "type": "string",
+           "description": "Origin star ID (must be owned by 'me')."
+          },
+          "to_star": {
+           "type": "string",
+           "description": "Destination star ID (must differ from from_star)."
+          },
+          "ships": {
+           "type": "integer",
+           "description": "Positive integer number of ships to dispatch."
+          }
+         },
+         "required": [
+          "from_star",
+          "to_star",
+          "ships"
+         ]
+        }
+       },
+       "plan": {
+        "type": "object",
+        "description": "Structured strategic plan persisted into future turns.",
+        "properties": {
+         "strategy": {
+          "type": "string",
+          "description": "High-level current strategic posture and objective."
+         },
+         "threats": {
+          "type": "array",
+          "description": "Observed or inferred enemy threats and garrison notes.",
+          "items": {
+           "type": "string"
+          }
+         },
+         "intents": {
+          "type": "array",
+          "description": "Active multi-turn operational intents with expiration turns.",
+          "items": {
+           "type": "object",
+           "properties": {
+            "action": {
+             "type": "string",
+             "description": "Operational action label (e.g. stage, scout, attack)."
+            },
+            "expires_turn": {
+             "type": "integer",
+             "description": "Last turn on which this intent remains active."
+            },
+            "reason": {
+             "type": "string",
+             "description": "Why this intent is active and what completes it."
+            }
+           },
+           "required": [
+            "action",
+            "expires_turn",
+            "reason"
+           ]
+          }
+         }
+        },
+        "required": [
+         "strategy",
+         "threats",
+         "intents"
+        ]
+       }
+      },
+      "required": [
+       "orders",
+       "plan"
+      ]
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "auto"
+   }
+  }
+ ]
+}
