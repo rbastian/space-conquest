@@ -50,7 +50,7 @@ Tactical Summary Fields (provided each turn alongside your prior Plan and Observ
 Tools & Turn Workflow:
 - `find_route(from_star, to_star)`: Returns `hops` and `total_turns` for the route with the highest hyperspace `survival_prob`, preferring controlled waypoints on ties. `survival_prob` excludes combat. `combat_waypoints` lists intermediate stars you don't control, including unvisited stars. Plan for combat there before continuing.
 - `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).
-- `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget.\
+- `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget. Always end your turn by calling `finalize_turn`, even if your orders are empty.\
 """
 
 SYSTEM_BLOCKS: list[dict[str, Any]] = [
@@ -171,8 +171,6 @@ FINALIZE_TURN_TOOL: dict[str, Any] = {
 }
 
 TOOLS: list[dict[str, Any]] = [FIND_ROUTE_TOOL, SIMULATE_COMBAT_TOOL, FINALIZE_TURN_TOOL]
-ANY_TOOL_CHOICE: dict[str, str] = {"type": "any"}
-FINALIZE_TURN_CHOICE: dict[str, str] = {"type": "tool", "name": "finalize_turn"}
 
 
 @dataclass
@@ -463,9 +461,9 @@ class ClaudeV1Player:
 
         messages: list[dict[str, Any]] = [{"role": "user", "content": user_content}]
 
+        nudged = False
         for round_idx in range(self.max_tool_rounds):
             is_last_round = round_idx == self.max_tool_rounds - 1
-            tool_choice = FINALIZE_TURN_CHOICE if is_last_round else ANY_TOOL_CHOICE
 
             self._calls += 1
             try:
@@ -473,9 +471,9 @@ class ClaudeV1Player:
                     model=self.model,
                     max_tokens=DEFAULT_MAX_TOKENS,
                     system=SYSTEM_BLOCKS,
-                    messages=messages,
+                    messages=messages.copy(),
                     tools=TOOLS,
-                    tool_choice=tool_choice,
+                    tool_choice={"type": "auto"},
                 )
             except anthropic.APIError as exc:
                 self._errors += 1
@@ -494,6 +492,18 @@ class ClaudeV1Player:
 
             tool_blocks = [b for b in content if _block_attr(b, "type") == "tool_use"]
             if not tool_blocks:
+                if content and not nudged and not is_last_round:
+                    nudged = True
+                    messages.append(
+                        {"role": "assistant", "content": _serialize_assistant_content(content)}
+                    )
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": "Please call finalize_turn now with your orders.",
+                        }
+                    )
+                    continue
                 self._errors += 1
                 logger.warning(
                     "Anthropic response on turn %s round %s contained no tool_use blocks",

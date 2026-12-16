@@ -29,7 +29,7 @@ Core Rules:
 - Hyperspace Risk: Fleets travel 1 parsec per turn with all-or-nothing cumulative hyperspace loss risk `min(0.02 * d * log2(d), 0.99)` over journey distance `d` (`0.02` at `d = 1`). Prefer short waypoint hops over long high-risk jumps.
 - Fog of War & Orders: Unvisited stars hide `owner`, `base_ru`, and `ships`. Visited stars not owned by `"me"` show `owner` (`"opponent"`, `"npc"`, or `null`) and `base_ru`, while `ships` is `null`. Issue orders only from stars with `owner == "me"`, `ships > 0`, and total ships sent from each star `<= ships`.
 
-Always call the `submit_turn` tool with your `orders` for this turn and a concise updated `scratchpad` recording enemy home candidates, garrison estimates, and multi-turn fleet plans.\
+Always end your turn by calling the `submit_turn` tool with your `orders` for this turn and a concise updated `scratchpad` recording enemy home candidates, garrison estimates, and multi-turn fleet plans. Even if you make no moves, call `submit_turn` with empty orders.\
 """
 
 SYSTEM_BLOCKS: list[dict[str, Any]] = [
@@ -77,8 +77,6 @@ SUBMIT_TURN_TOOL: dict[str, Any] = {
     },
 }
 
-SUBMIT_TURN_CHOICE: dict[str, str] = {"type": "tool", "name": "submit_turn"}
-
 
 def _sanitize_orders(raw_orders: list[Any], obs: PlayerObservation) -> list[Order]:
     """Filter invalid orders and clamp over-committed ship counts against controlled garrisons."""
@@ -116,7 +114,7 @@ def _sanitize_orders(raw_orders: list[Any], obs: PlayerObservation) -> list[Orde
 
 
 class ClaudeV0Player:
-    """Minimalist Claude opponent using prompt-cached rules, scratchpad memory, and forced tool use."""
+    """Minimalist Claude opponent using prompt-cached rules, scratchpad memory, and tool use."""
 
     def __init__(
         self,
@@ -189,28 +187,47 @@ class ClaudeV0Player:
         obs_json = json.dumps(observation_to_dict(obs), separators=(",", ":"))
         user_content = f"Scratchpad:\n{prior_notes}\n\nObservation:\n{obs_json}"
 
-        self._calls += 1
-        try:
-            response = self._client.messages.create(
-                model=self.model,
-                max_tokens=DEFAULT_MAX_TOKENS,
-                system=SYSTEM_BLOCKS,
-                messages=[{"role": "user", "content": user_content}],
-                tools=[SUBMIT_TURN_TOOL],
-                tool_choice=SUBMIT_TURN_CHOICE,
-            )
-        except anthropic.APIError as exc:
-            self._errors += 1
-            logger.warning("Anthropic API error on turn %s: %s", obs.turn, exc)
-            return []
+        messages: list[dict[str, Any]] = [{"role": "user", "content": user_content}]
+        for attempt in range(2):
+            self._calls += 1
+            try:
+                response = self._client.messages.create(
+                    model=self.model,
+                    max_tokens=DEFAULT_MAX_TOKENS,
+                    system=SYSTEM_BLOCKS,
+                    messages=messages,
+                    tools=[SUBMIT_TURN_TOOL],
+                    tool_choice={"type": "auto"},
+                )
+            except anthropic.APIError as exc:
+                self._errors += 1
+                logger.warning("Anthropic API error on turn %s: %s", obs.turn, exc)
+                return []
 
-        self._record_usage(getattr(response, "usage", None))
+            self._record_usage(getattr(response, "usage", None))
 
-        content = getattr(response, "content", None)
-        if not isinstance(content, list):
-            self._errors += 1
-            logger.warning("Malformed Anthropic response on turn %s: missing content list", obs.turn)
-            return []
+            content = getattr(response, "content", None)
+            if not isinstance(content, list):
+                self._errors += 1
+                logger.warning(
+                    "Malformed Anthropic response on turn %s: missing content list", obs.turn
+                )
+                return []
+
+            if (
+                attempt == 1
+                or not content
+                or not all(getattr(block, "type", None) == "text" for block in content)
+            ):
+                break
+            messages = [
+                *messages,
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": block.text} for block in content],
+                },
+                {"role": "user", "content": "Please call submit_turn now with your orders."},
+            ]
 
         tool_block = next(
             (
