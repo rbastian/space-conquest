@@ -122,7 +122,6 @@ class GameOrchestrator:
         return self.game
 
     def _run_turns(self, log: TrajectoryLogger | None) -> None:
-        turns = 0
         if log:
             game_id = uuid4().hex
             log.log_match_start(
@@ -145,7 +144,6 @@ class GameOrchestrator:
 
             orders = self._collect_player_orders(observations)
             self._execute_post_turn_logic(orders)
-            turns += 1
             self.display.show_turn_comparison(self.game)
 
             # Movement and combat determine the outcome of the submitted orders.
@@ -173,6 +171,7 @@ class GameOrchestrator:
                         meta=turn_meta(controller),
                     )
 
+        turns = self.game.duration(MAX_TURNS)
         if log:
             log.log_match_end(
                 game_id, self.game.winner, turns, self.game.winner is None, final_stats(self.game)
@@ -183,6 +182,7 @@ class GameOrchestrator:
             self._show_victory()
         else:
             print(f"\nTurn cap ({MAX_TURNS}) reached without a winner.")
+            self.display.show_duration(turns)
 
     def _execute_pre_turn_logic(self):
         """Execute pre-turn game logic (movement, combat, rebellions, victory check).
