@@ -217,15 +217,12 @@ class ClaudeV0Player:
             if (
                 attempt == 1
                 or not content
-                or not all(getattr(block, "type", None) == "text" for block in content)
+                or any(getattr(block, "type", None) == "tool_use" for block in content)
             ):
                 break
             messages = [
                 *messages,
-                {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": block.text} for block in content],
-                },
+                {"role": "assistant", "content": content},
                 {"role": "user", "content": "Please call submit_turn now with your orders."},
             ]
 
