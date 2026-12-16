@@ -21,7 +21,9 @@ Interface assumed by these tests
   those orders. Every turn that has step records has one ``ground_truth`` record
   with the same ``turn``, showing the state the players saw (an extra record for
   the final state is allowed).
-* ``match_end["turns"]`` is the number of turns for which orders were collected.
+* ``match_end["turns"]`` is the turn of the deciding combat: one more than the number
+  of turns for which orders were collected, or exactly that number (the cap) when
+  the game is truncated (scon-13s).
 * ``last_turn_meta()`` returns a flat dict: ``scratchpad`` (v0) or ``plan`` (v1, the
   ``dataclasses.asdict`` of the ``Plan``), plus ``input_tokens``,
   ``cache_creation_input_tokens``, ``cache_read_input_tokens`` and
@@ -124,7 +126,8 @@ def assert_complete_match(records: list[dict[str, Any]]) -> None:
 
     steps = of_type(records, "step")
     turns = sorted({r["turn"] for r in steps})
-    assert len(turns) == records[-1]["turns"]
+    decided = records[-1]["winner"] is not None
+    assert len(turns) + decided == records[-1]["turns"]
     assert sorted((r["turn"], r["player_id"]) for r in steps) == [
         (t, p) for t in turns for p in ("p1", "p2")
     ]
@@ -341,7 +344,8 @@ def test_criterion_2_arena_records_replay_exactly(tmp_path, home_placement):
             assert current[pid]["terminated"] is terminations[pid]
             assert current[pid]["truncated"] is truncations[pid]
 
-    assert played == report.games[0].turns == records[-1]["turns"]
+    length = played + (env.game.winner is not None)
+    assert length == report.games[0].turns == records[-1]["turns"]
 
 
 # --- Criterion 3: arena -------------------------------------------------------
