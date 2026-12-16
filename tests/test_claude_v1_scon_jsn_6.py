@@ -98,8 +98,8 @@ from src.players.tactical import (
 ROOT = Path(__file__).resolve().parents[1]
 
 HAIKU = "claude-haiku-4-5"
-SONNET = "claude-sonnet-4-5"
-OPUS = "claude-opus-4-6"
+SONNET = "claude-sonnet-5-5"
+OPUS = "claude-opus-5-5"
 CUSTOM = "claude-sonnet-4-5-20250929"
 
 

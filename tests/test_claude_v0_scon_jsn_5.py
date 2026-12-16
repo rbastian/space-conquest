@@ -64,8 +64,8 @@ except ModuleNotFoundError:  # Python 3.10
 ROOT = Path(__file__).resolve().parents[1]
 
 HAIKU = "claude-haiku-4-5"
-SONNET = "claude-sonnet-4-5"
-OPUS = "claude-opus-4-6"
+SONNET = "claude-sonnet-5-5"
+OPUS = "claude-opus-5-5"
 CUSTOM = "claude-sonnet-4-5-20250929"
 
 STAT_KEYS = (
@@ -308,14 +308,15 @@ def test_criterion_2_system_prompt_is_cached_ephemeral_and_states_the_rules():
     assert client.requests[1]["system"] == system
 
 
-def test_criterion_2_response_is_forced_through_the_submit_turn_tool():
+def test_criterion_2_request_offers_the_submit_turn_tool_without_forcing_it():
     client = FakeClient()
 
     ClaudeV0Player(client=client).get_orders(observation())
 
     request = client.requests[0]
     assert request["max_tokens"] > 0
-    assert request["tool_choice"] == {"type": "tool", "name": "submit_turn"}
+    # scon-vbb.14: Claude 5.5 rejects a forced tool choice.
+    assert request.get("tool_choice", {"type": "auto"})["type"] == "auto"
     (tool,) = request["tools"]
     assert tool["name"] == "submit_turn"
     properties = tool["input_schema"]["properties"]
@@ -527,7 +528,8 @@ def test_criterion_4_api_error_returns_no_orders_and_is_counted(error, caplog):
     ids=["empty content", "text only", "empty payload", "orders not a list"],
 )
 def test_criterion_4_malformed_reply_returns_no_orders_and_is_counted(reply, caplog):
-    player = ClaudeV0Player(client=FakeClient(reply))
+    # Twice: a reply without a tool block gets one nudge retry (scon-vbb.14).
+    player = ClaudeV0Player(client=FakeClient(reply, reply))
 
     with caplog.at_level(logging.WARNING):
         assert player.get_orders(observation()) == []
@@ -540,6 +542,7 @@ def test_criterion_4_errors_accumulate_and_the_match_goes_on():
     client = FakeClient(
         anthropic.APIConnectionError(request=MagicMock()),
         text_reply(),
+        text_reply(),  # the nudge retry
         turn([move("A", "C", 2)]),
     )
     player = ClaudeV0Player(client=client)
@@ -579,12 +582,14 @@ def test_criterion_5_usage_stats_accumulate_across_turns():
 
 
 def test_criterion_5_tokens_of_a_reply_without_a_tool_block_are_counted():
-    player = ClaudeV0Player(client=FakeClient(text_reply(usage(40, 8, cache_read=900))))
+    # The nudge retry (scon-vbb.14) is also text only and reports no tokens.
+    client = FakeClient(text_reply(usage(40, 8, cache_read=900)), text_reply())
+    player = ClaudeV0Player(client=client)
 
     player.get_orders(observation())
 
     assert player.usage_stats() == {
-        "calls": 1,
+        "calls": 2,
         "errors": 1,
         "input_tokens": 40,
         "cache_creation_input_tokens": 0,
