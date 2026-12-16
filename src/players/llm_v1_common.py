@@ -16,6 +16,24 @@ from .tactical import (
     validate_candidate_orders,
 )
 
+MIN_TOOL_ROUNDS = 1
+DEFAULT_TOOL_ROUNDS = 3
+MAX_TOOL_ROUNDS = 5
+FINALIZE_NUDGE = "Please call finalize_turn now with your orders."
+
+
+def validate_tool_rounds(max_tool_rounds: int) -> None:
+    if (
+        isinstance(max_tool_rounds, bool)
+        or not isinstance(max_tool_rounds, int)
+        or not (MIN_TOOL_ROUNDS <= max_tool_rounds <= MAX_TOOL_ROUNDS)
+    ):
+        raise ValueError(
+            f"max_tool_rounds must be an integer in {MIN_TOOL_ROUNDS}..{MAX_TOOL_ROUNDS}, "
+            f"got {max_tool_rounds!r}."
+        )
+
+
 SYSTEM_PROMPT = """\
 You are playing Space Conquest, a two-player simultaneous-turn 4X strategy game.
 

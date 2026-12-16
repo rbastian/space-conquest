@@ -113,7 +113,19 @@ def _build_claude_v1(spec: str, _seed: int) -> Controller:
     raise _unknown_spec_error(spec)
 
 
+def _build_openai_v1(spec: str, _seed: int) -> Controller:
+    from .openai_v1 import OpenAIV1Player
+
+    if spec == "openai:v1":
+        return OpenAIV1Player()
+    model = spec.removeprefix("openai:v1:")
+    if not model.strip():
+        raise _unknown_spec_error(spec)
+    return OpenAIV1Player(model=model)
+
+
 register_controller("bot:passive", _build_passive)
 register_controller("bot:greedy", _build_greedy)
 register_controller("claude:v0", _build_claude_v0)
 register_controller("claude:v1", _build_claude_v1)
+register_controller("openai:v1", _build_openai_v1)
