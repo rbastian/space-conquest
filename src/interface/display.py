@@ -473,9 +473,13 @@ class DisplayManager:
             self._show_tool_usage_table(game, tool_usage_stats)
 
         # Display game metadata
-        print(f"\nGame Duration: {game.turn} turns")
+        self.show_duration(game.turn)
         print(f"Seed: {game.seed}")
         print()
+
+    def show_duration(self, turns: int) -> None:
+        """Print the length of a finished game."""
+        print(f"\nGame Duration: {turns} turns")
 
     def _show_victory_message(self, game: Game) -> None:
         """Display dramatic victory-specific message.

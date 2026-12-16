@@ -57,6 +57,10 @@ class Game:
 
     home_placement: HomePlacement = "corners"
 
+    def duration(self, max_turns: int) -> int:
+        """Return the deciding combat turn (including a draw), or the cap at truncation."""
+        return self.turn if self.winner is not None else max_turns
+
     def __post_init__(self):
         """Initialize RNG if not provided."""
         if self.rng is None:

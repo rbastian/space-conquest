@@ -12,7 +12,8 @@ Interface assumed by these tests
 * ``p1_spec``/``p2_spec`` are the spec strings in those seats. ``winner_slot`` is
   ``"p1"`` or ``"p2"`` for a decided game (its value for a draw is left open).
   ``winner_side`` is ``"a"``, ``"b"`` or ``"draw"``. A truncated game is a draw.
-* ``turns`` is the number of turns played, that is, of ``GameEnv.step`` calls.
+* ``turns`` is the turn of the deciding combat (one more than the number of
+  ``GameEnv.step`` calls), or the cap for a truncated game (scon-13s).
 * ``order_errors_a``/``order_errors_b`` are integer counts of order errors.
 * ``usage_stats()`` returns a dict of numeric counters for the current game (since
   the last ``reset()``). ``usage_a``/``usage_b`` (per game and in the report) are
@@ -182,7 +183,8 @@ def test_criterion_1_game_results_match_the_game_env() -> None:
         winner_spec = game.p1_spec if winner == "p1" else game.p2_spec
         assert game.winner_slot == winner
         assert game.winner_side == ("a" if winner_spec == GREEDY else "b")
-        assert game.turns == turns
+        # scon-13s: a decided game's length is one more than the step calls.
+        assert game.turns == turns + (winner is not None)
         assert game.truncated is False
 
 

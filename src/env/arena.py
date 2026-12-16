@@ -130,7 +130,6 @@ def _run_single_match(
     c_p2 = create_controller(p2_spec, seed=seed)
     controllers: dict[str, Controller] = {"p1": c_p1, "p2": c_p2}
 
-    turns = 0
     truncated = False
     order_errors: dict[str, int] = {"p1": 0, "p2": 0}
     usage_by_slot: dict[str, dict[str, int | float]] = {"p1": {}, "p2": {}}
@@ -159,7 +158,6 @@ def _run_single_match(
                     log.log_ground_truth(game_id, env.game)
                 orders = {pid: controllers[pid].get_orders(obs[pid]) for pid in env.AGENTS}
                 next_obs, rewards, terminations, truncations, infos = env.step(orders)
-                turns += 1
                 truncated = truncations["p1"]
                 for pid in env.AGENTS:
                     errors = infos[pid].get("order_errors", [])
@@ -179,6 +177,7 @@ def _run_single_match(
                             turn_meta(controllers[pid]),
                         )
                 obs = next_obs
+            turns = env.game.duration(max_turns)
             if log:
                 winner = env.game.winner if env.game.winner in env.AGENTS else None
                 log.log_match_end(game_id, winner, turns, truncated, final_stats(env.game))

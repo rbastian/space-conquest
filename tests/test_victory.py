@@ -90,7 +90,7 @@ def test_p2_wins_by_capturing_p1_home():
 
 def test_draw_both_capture_homes():
     """Test draw when both players capture opponent's home."""
-    game = Game(seed=42, turn=0)
+    game = Game(seed=42, turn=7)
 
     # Create home stars - both captured by opponent
     star_a = Star(
@@ -126,6 +126,7 @@ def test_draw_both_capture_homes():
 
     assert has_winner is True
     assert game.winner == "draw"
+    assert game.duration(max_turns=150) == 7
 
 
 def test_no_victory_both_control_own_homes():
