@@ -1,0 +1,165 @@
+"""Tactical OpenAI opponent using the Responses API and shared v1 tools."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from dataclasses import asdict
+from typing import Any, cast
+
+import openai
+from openai.types.responses import FunctionToolParam, Response, ResponseInputParam, ResponseUsage
+
+from ..env.observation import PlayerObservation
+from ..models.order import Order
+from .llm_v1_common import (
+    DEFAULT_TOOL_ROUNDS,
+    FINALIZE_NUDGE,
+    SYSTEM_PROMPT,
+    TOOL_SPECS,
+    FinalizedTurn,
+    Plan,
+    build_user_message,
+    prune_expired_intents,
+    run_tool,
+    to_openai_tool,
+    validate_tool_rounds,
+)
+from .openai_common import DEFAULT_MODEL_ALIAS, resolve_model
+
+logger = logging.getLogger(__name__)
+TOOLS = [cast(FunctionToolParam, {**to_openai_tool(spec), "strict": False}) for spec in TOOL_SPECS]
+
+
+class OpenAIV1Player:
+    """Keep a strategic plan across turns and a Responses conversation within each turn."""
+
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL_ALIAS,
+        client: Any | None = None,
+        max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
+    ) -> None:
+        validate_tool_rounds(max_tool_rounds)
+        self.model = resolve_model(model)
+        self.max_tool_rounds = max_tool_rounds
+        self.plan = Plan()
+        self._owns_client = client is None
+        if client is None:
+            api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+            if not api_key:
+                raise ValueError("OPENAI_API_KEY must be set and non-empty.")
+            # Do not let OPENAI_BASE_URL redirect the key to another provider.
+            client = openai.OpenAI(api_key=api_key, base_url="https://api.openai.com/v1")
+        self._client = client
+        self._usage = {
+            "calls": 0,
+            "errors": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "reasoning_tokens": 0,
+        }
+        self._usage_before_turn = self.usage_stats()
+
+    def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
+        self.plan = Plan()
+
+    def close(self) -> None:
+        close = getattr(self._client, "close", None)
+        if self._owns_client and callable(close):
+            close()
+
+    def usage_stats(self) -> dict[str, int]:
+        return self._usage.copy()
+
+    def last_turn_meta(self) -> dict[str, Any]:
+        tokens = {
+            key: total - self._usage_before_turn[key]
+            for key, total in self._usage.items()
+            if key.endswith("_tokens")
+        }
+        return {"plan": asdict(self.plan), **tokens}
+
+    def _record_usage(self, usage: ResponseUsage | None) -> None:
+        if usage is None:
+            return
+        self._usage["input_tokens"] += usage.input_tokens
+        self._usage["output_tokens"] += usage.output_tokens
+        inputs = getattr(usage, "input_tokens_details", None)
+        outputs = getattr(usage, "output_tokens_details", None)
+        self._usage["cached_input_tokens"] += getattr(inputs, "cached_tokens", 0) or 0
+        self._usage["reasoning_tokens"] += getattr(outputs, "reasoning_tokens", 0) or 0
+
+    def get_orders(self, obs: PlayerObservation) -> list[Order]:
+        self._usage_before_turn = self.usage_stats()
+        self.plan = prune_expired_intents(self.plan, obs.turn)
+        try:
+            return self._play_turn(obs)
+        except (
+            openai.OpenAIError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            RecursionError,
+        ) as exc:
+            self._usage["errors"] += 1
+            logger.warning("OpenAI turn %s failed: %s", obs.turn, exc)
+            return []
+
+    def _play_turn(self, obs: PlayerObservation) -> list[Order]:
+        previous_id = None
+        inputs: ResponseInputParam = [
+            {"role": "user", "content": build_user_message(obs, self.plan)}
+        ]
+        nudged = False
+        for round_number in range(1, self.max_tool_rounds + 1):
+            last = round_number == self.max_tool_rounds
+            self._usage["calls"] += 1
+            response: Response = self._client.responses.create(
+                model=self.model,
+                instructions=SYSTEM_PROMPT,
+                tools=TOOLS,
+                input=inputs,
+                previous_response_id=previous_id,
+            )
+            self._record_usage(response.usage)
+            if response.error or response.status not in (None, "completed"):
+                raise ValueError(f"Unsuccessful response ({response.status})")
+            if not response.id or not isinstance(response.output, list) or not response.output:
+                raise ValueError("Missing response ID or output")
+
+            # The response ID retains reasoning and all calls. Send only new inputs.
+            previous_id = response.id
+            inputs = []
+            for item in response.output:
+                if item.type != "function_call":
+                    continue
+                if not item.call_id or not item.name or item.status not in (None, "completed"):
+                    raise ValueError("Invalid function call")
+                payload = json.loads(item.arguments)
+                result = run_tool(obs, item.name, payload, is_last_round=last)
+                if isinstance(result, FinalizedTurn):
+                    if result.orders is None:
+                        raise ValueError("Invalid finalize_turn orders")
+                    if result.plan is not None:
+                        self.plan = result.plan
+                    return result.orders
+
+                inputs.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": item.call_id,
+                        "output": result.content,
+                    }
+                )
+
+            if not inputs:
+                if nudged or last:
+                    raise ValueError("No function call after nudge or on last round")
+                nudged = True
+                inputs.append({"role": "user", "content": FINALIZE_NUDGE})
+
+        raise ValueError(f"Exhausted {self.max_tool_rounds} rounds without finalize_turn")
