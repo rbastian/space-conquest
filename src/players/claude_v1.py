@@ -13,6 +13,8 @@ from ..env.observation import PlayerObservation
 from ..models.order import Order
 from .claude_common import resolve_model
 from .llm_v1_common import (
+    DEFAULT_TOOL_ROUNDS,
+    FINALIZE_NUDGE,
     SYSTEM_PROMPT,
     TOOL_SPECS,
     FinalizedTurn,
@@ -21,14 +23,15 @@ from .llm_v1_common import (
     prune_expired_intents,
     run_tool,
     to_anthropic_tool,
+    validate_tool_rounds,
 )
+from .llm_v1_common import MAX_TOOL_ROUNDS as MAX_TOOL_ROUNDS
+from .llm_v1_common import MIN_TOOL_ROUNDS as MIN_TOOL_ROUNDS
 from .llm_v1_common import Intent as Intent
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TOKENS = 2048
-MIN_TOOL_ROUNDS = 1
-MAX_TOOL_ROUNDS = 5
 
 SYSTEM_BLOCKS: list[dict[str, Any]] = [
     {
@@ -78,17 +81,9 @@ class ClaudeV1Player:
         self,
         model: str = "sonnet",
         client: Any | None = None,
-        max_tool_rounds: int = 3,
+        max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
     ) -> None:
-        if (
-            isinstance(max_tool_rounds, bool)
-            or not isinstance(max_tool_rounds, int)
-            or not (MIN_TOOL_ROUNDS <= max_tool_rounds <= MAX_TOOL_ROUNDS)
-        ):
-            raise ValueError(
-                f"max_tool_rounds must be an integer in {MIN_TOOL_ROUNDS}..{MAX_TOOL_ROUNDS}, "
-                f"got {max_tool_rounds!r}."
-            )
+        validate_tool_rounds(max_tool_rounds)
 
         self.model: str = resolve_model(model)
         self.max_tool_rounds: int = max_tool_rounds
@@ -192,12 +187,7 @@ class ClaudeV1Player:
                     messages.append(
                         {"role": "assistant", "content": _serialize_assistant_content(content)}
                     )
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": "Please call finalize_turn now with your orders.",
-                        }
-                    )
+                    messages.append({"role": "user", "content": FINALIZE_NUDGE})
                     continue
                 self._errors += 1
                 logger.warning(
