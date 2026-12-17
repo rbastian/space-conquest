@@ -47,6 +47,7 @@ def new_game(client):
     assert session is not None
     game = session.game
     # Calm enough dice: the shared stream under which both fleets survive (scon-ar5).
+    assert game.rng is not None
     game.seat_rng = dict.fromkeys(SEATS, game.rng)
     for seat in SEATS:
         game.fleets.append(
