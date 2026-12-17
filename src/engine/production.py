@@ -166,8 +166,7 @@ def _check_and_process_rebellion(game: Game, star: Star) -> RebellionEvent | Non
         return None  # Well-garrisoned, no rebellion possible
 
     # Roll for rebellion (50% = d6 roll of 4-6)
-    assert game.rng is not None
-    rebellion_roll = game.rng.randint(1, 6)
+    rebellion_roll = game.seat_rng[star.owner].randint(1, 6)
     if rebellion_roll < 4:
         return None  # No rebellion
 
