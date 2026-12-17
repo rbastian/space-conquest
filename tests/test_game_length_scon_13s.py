@@ -32,6 +32,7 @@ from src.env import arena
 from src.env.arena import format_report, run_arena
 from src.env.observation import PlayerObservation
 from src.env.trajectory import load_trajectory
+from src.models.game import Game
 from src.models.order import Order
 from src.players import register_controller, registry
 
@@ -121,6 +122,19 @@ def _play_arena(path: Path, spec: str, cap: int):
 
 def _step_turns(records: list[dict[str, Any]]) -> list[int]:
     return [r["turn"] for r in records if r["type"] == "step"]
+
+
+@pytest.fixture(autouse=True)
+def _logged_dice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The logged game was rolled on one shared stream; give both seats that stream (scon-ar5)."""
+    post_init = Game.__post_init__
+
+    def share_stream(self: Game) -> None:
+        post_init(self)
+        assert self.rng is not None
+        self.seat_rng = {"p1": self.rng, "p2": self.rng}
+
+    monkeypatch.setattr(Game, "__post_init__", share_stream)
 
 
 # --- Criterion 1: game.py, decided game ---------------------------------------

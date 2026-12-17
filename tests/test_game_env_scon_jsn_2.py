@@ -93,6 +93,7 @@ def calm_env(**kwargs) -> GameEnv:
     env = GameEnv(**kwargs)
     env.reset(seed=42)
     env.game.rng = CalmRNG()
+    env.game.seat_rng = {"p1": CalmRNG(), "p2": CalmRNG()}
     return env
 
 

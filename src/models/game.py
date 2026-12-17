@@ -16,7 +16,7 @@ class Game:
     """Main game state container.
 
     The Game class holds all game state including stars, fleets, players,
-    and the RNG for deterministic gameplay. All game logic operates on
+    and the random streams for deterministic gameplay. All game logic operates on
     this state.
     """
 
@@ -25,7 +25,8 @@ class Game:
     stars: list[Star] = field(default_factory=list)  # All stars
     fleets: list[Fleet] = field(default_factory=list)  # All fleets
     players: dict[str, Player] = field(default_factory=dict)  # "p1" and "p2"
-    rng: GameRNG | None = None  # Seeded RNG instance
+    rng: GameRNG | None = None  # Map generation only
+    seat_rng: dict[str, GameRNG] = field(init=False)
     winner: str | None = None  # "p1", "p2", "draw", or None
     turn_history: list[dict] = field(
         default_factory=list
@@ -62,9 +63,13 @@ class Game:
         return self.turn if self.winner is not None else max_turns
 
     def __post_init__(self):
-        """Initialize RNG if not provided."""
+        """Initialize the map stream and independent gameplay streams."""
         if self.rng is None:
             self.rng = GameRNG(self.seed)
+        # Random uses the absolute value of integer seeds. Encode the sign
+        # before reserving the low bit for the seat.
+        seed_id = 2 * self.seed if self.seed >= 0 else -2 * self.seed - 1
+        self.seat_rng = {"p1": GameRNG(2 * seed_id + 1), "p2": GameRNG(2 * seed_id + 2)}
         if self.turn < 0:
             raise ValueError(f"Invalid turn: {self.turn} (must be >= 0)")
         if self.winner not in (None, "p1", "p2", "draw"):

@@ -93,7 +93,8 @@ def _serialize_game(game: Game) -> dict[str, Any]:
         "winner": game.winner,
         "turn_history": game.turn_history,
         "fleet_counter": game.fleet_counter,
-        "rng_state": game.rng.get_state(),  # Save RNG state for determinism
+        "rng_state": game.rng.get_state(),
+        "seat_rng_states": {seat: rng.get_state() for seat, rng in game.seat_rng.items()},
         "ships_produced": game.ships_produced,
         "ships_lost_combat": game.ships_lost_combat,
         "ships_lost_hyperspace": game.ships_lost_hyperspace,
@@ -113,13 +114,7 @@ def _deserialize_game(data: dict[str, Any]) -> Game:
     # Create RNG and restore state
     rng = GameRNG(data["seed"])
     if "rng_state" in data:
-        # Convert RNG state from JSON (lists) back to tuples
-        state = data["rng_state"]
-        # The RNG state is a tuple with version, inner state tuple, and gauss_next
-        if isinstance(state, list):
-            # Convert list to tuple, and inner list to tuple
-            state = (state[0], tuple(state[1]), state[2])
-        rng.set_state(state)
+        _restore_rng(rng, data["rng_state"])
 
     # Create game object
     game = Game(
@@ -139,7 +134,15 @@ def _deserialize_game(data: dict[str, Any]) -> Game:
         ships_lost_rebellion=data.get("ships_lost_rebellion", {"p1": 0, "p2": 0}),
     )
 
+    for seat, state in data.get("seat_rng_states", {}).items():
+        _restore_rng(game.seat_rng[seat], state)
     return game
+
+
+def _restore_rng(rng: GameRNG, state: list | tuple) -> None:
+    """Restore the outer and inner tuples that JSON converts to lists."""
+    version, internal, gauss_next = state
+    rng.set_state((version, tuple(internal), gauss_next))
 
 
 def _serialize_star(star: Star) -> dict[str, Any]:
