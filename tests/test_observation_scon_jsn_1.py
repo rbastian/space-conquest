@@ -336,6 +336,7 @@ def containers(value):
 def snapshot(game):
     data = dataclasses.asdict(game)
     data.pop("rng")
+    data["seat_rng"] = {seat: rng.get_state() for seat, rng in data.get("seat_rng", {}).items()}
     return data
 
 

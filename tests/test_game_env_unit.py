@@ -85,6 +85,7 @@ def test_shaped_simultaneous_draw_returns_zero_rewards() -> None:
     env = GameEnv(reward_mode="shaped")
     env.reset(seed=42)
     env.game.rng = NoLossRNG()
+    env.game.seat_rng = {"p1": NoLossRNG(), "p2": NoLossRNG()}
 
     p1_home = next(s for s in env.game.stars if s.id == env.game.players["p1"].home_star)
     p2_home = next(s for s in env.game.stars if s.id == env.game.players["p2"].home_star)
