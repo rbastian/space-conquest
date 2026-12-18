@@ -14,7 +14,7 @@ from rich.markup import escape
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Container, Horizontal
+from textual.containers import Container, Horizontal, VerticalScroll
 from textual.widgets import Footer, Header, Input, RichLog, Static
 
 from ..env.observation import build_observation
@@ -184,9 +184,13 @@ class SpaceConquestTUI(App):
     }
 
     #result {
-        height: 1fr;
-        content-align: center middle;
+        align-horizontal: center;
         border: solid cyan;
+    }
+
+    #result Static {
+        width: auto;
+        max-width: 100%;
     }
 
     #map_container {
@@ -295,7 +299,8 @@ class SpaceConquestTUI(App):
         self.thinking_since = 0.0
         self.thinking = Static(id="thinking", markup=False)
         self.thinking.display = False
-        self.result = Static(id="result", markup=False)
+        self.result = VerticalScroll(Static(markup=False), id="result")
+        self.result.border_subtitle = "Press any key to exit or use ↑/↓, PgUp/PgDn, Home/End to scroll"
         self.result.display = False
         self.game = game
         self.player_id = player_id
@@ -398,8 +403,8 @@ class SpaceConquestTUI(App):
             frame = frames[int(elapsed * 8) % len(frames)]
             self.thinking.update(f"{frame} {self.opponent} is thinking... {int(elapsed)}s")
 
-    def show_result(self, game: Game, turns: int) -> None:
-        """Fit the winner and comparative statistics on the smallest supported screen."""
+    def show_result(self, game: Game, turns: int, report: str) -> None:
+        """Show the deciding turn, statistics and revealed map in one scrollable report."""
         self.finished = True
         self.opponent = ""
         self.thinking.display = False
@@ -412,16 +417,20 @@ class SpaceConquestTUI(App):
             outcome = f"{game.winner.upper()} wins by capturing the enemy home star!"
         else:
             outcome = f"Turn cap ({turns}) reached without a winner."
-        self.result.update(
-            f"CONQUEST COMPLETE\n{outcome}\nGame Duration: {turns} turns     Seed: {game.seed}\n\n"
-            f"{self.display_manager.format_statistics(game)}\n\nPress any key to exit."
-        )
+        heading = f"CONQUEST COMPLETE\n{outcome}\nGame Duration: {turns} turns     Seed: {game.seed}"
+        stats = self.display_manager.format_statistics(game)
+        final_map = self.display_manager.format_final_map(game)
+        # Lead with the deciding battles on conquest and the standings at the turn cap.
+        sections = (report, stats) if game.winner else (stats, report)
+        self.result.query_one(Static).update("\n\n".join((heading, *sections, final_map)))
         self.result.display = True
+        self.result.focus()
 
     async def on_event(self, event: events.Event) -> None:
         if self.finished and isinstance(event, events.Key):
-            self.exit()
-            return
+            if event.key not in {"up", "down", "pageup", "pagedown", "home", "end"}:
+                self.exit()
+                return
         await super().on_event(event)
 
     def set_focus_to_input(self) -> None:

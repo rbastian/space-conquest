@@ -197,7 +197,13 @@ class GameOrchestrator:
                 game_id, self.game.winner, turns, self.game.winner is None, final_stats(self.game)
             )
         if self.tui:
-            self.tui.app.call_later(self.tui.app.show_result, self.game, turns)
+            report = self.display.format_final_turn(
+                self.game,
+                self.last_combat_events,
+                self.last_rebellion_events,
+                hyperspace_losses=self.last_hyperspace_losses,
+            )
+            self.tui.app.call_later(self.tui.app.show_result, self.game, turns, report)
             return
         if initial_winner is not None:
             return
