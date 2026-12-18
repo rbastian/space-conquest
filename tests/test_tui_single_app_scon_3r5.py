@@ -107,6 +107,7 @@ class Stub:
         return []
 
     def move(self, turns=1):
+        assert self.gate is not None
         self.gate.release(turns)
 
     def close(self):
@@ -812,6 +813,7 @@ class Terminal:
         self.reader.start()
 
     def _read(self):
+        assert self.process.stdout is not None
         while chunk := os.read(self.process.stdout.fileno(), 65536):
             self.output += chunk
 
@@ -823,6 +825,7 @@ class Terminal:
             time.sleep(0.05)
 
     def type(self, text):
+        assert self.process.stdin is not None
         for char in text:
             self.process.stdin.write(char.encode())
             self.process.stdin.flush()
@@ -842,6 +845,8 @@ class Terminal:
             self.process.kill()
             self.process.wait()
         self.reader.join(timeout=5)
+        assert self.process.stdin is not None
+        assert self.process.stdout is not None
         self.process.stdin.close()
         self.process.stdout.close()
 
