@@ -466,7 +466,8 @@ class DisplayManager:
         self._show_final_map(game)
 
         # Display comparative statistics
-        self._show_statistics_table(game)
+        print(self.format_statistics(game))
+        print()
 
         # Display tool usage statistics if available
         if tool_usage_stats:
@@ -775,15 +776,15 @@ class DisplayManager:
         print(f"{p2_name} (p2) controls: {', '.join(s.id for s in p2_stars) or 'none'}")
         print()
 
-    def _show_statistics_table(self, game: Game) -> None:
-        """Display comparative statistics table.
+    def format_statistics(self, game: Game) -> str:
+        """Format comparative statistics table.
 
         Shows side-by-side comparison of final game state for both players.
 
         Args:
             game: Final game state
         """
-        print("--- FINAL STATISTICS ---\n")
+        lines = ["--- FINAL STATISTICS ---", ""]
 
         # Calculate statistics for each player
         stats = {}
@@ -819,21 +820,21 @@ class DisplayManager:
         p2_display = p2_name[:18] if len(p2_name) > 18 else p2_name
 
         col_width = max(len(p1_display), len(p2_display), 10) + 2
-        print(f"{'Metric':<25} {p1_display:>{col_width}} {p2_display:>{col_width}}")
-        print("-" * (27 + 2 * col_width))
-        print(
+        lines.append(f"{'Metric':<25} {p1_display:>{col_width}} {p2_display:>{col_width}}")
+        lines.append("-" * (27 + 2 * col_width))
+        lines.append(
             f"{'Stars Controlled':<25} {stats['p1']['stars']:>{col_width}} {stats['p2']['stars']:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Economic Output (RU/turn)':<25} {stats['p1']['production']:>{col_width}} {stats['p2']['production']:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Stationed Ships':<25} {stats['p1']['stationed']:>{col_width}} {stats['p2']['stationed']:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Ships in Transit':<25} {stats['p1']['in_transit']:>{col_width}} {stats['p2']['in_transit']:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Total Fleet Strength':<25} {stats['p1']['total_fleet']:>{col_width}} {stats['p2']['total_fleet']:>{col_width}}"
         )
 
@@ -849,20 +850,22 @@ class DisplayManager:
         p1_total_losses = p1_combat_losses + p1_hyperspace_losses + p1_rebellion_losses
         p2_total_losses = p2_combat_losses + p2_hyperspace_losses + p2_rebellion_losses
 
-        print(f"{'Ships Produced':<25} {p1_produced:>{col_width}} {p2_produced:>{col_width}}")
-        print(
+        lines.append(
+            f"{'Ships Produced':<25} {p1_produced:>{col_width}} {p2_produced:>{col_width}}"
+        )
+        lines.append(
             f"{'Ships Lost (Combat)':<25} {p1_combat_losses:>{col_width}} {p2_combat_losses:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Ships Lost (Hyperspace)':<25} {p1_hyperspace_losses:>{col_width}} {p2_hyperspace_losses:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Ships Lost (Rebellions)':<25} {p1_rebellion_losses:>{col_width}} {p2_rebellion_losses:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Total Ships Lost':<25} {p1_total_losses:>{col_width}} {p2_total_losses:>{col_width}}"
         )
-        print()
+        return "\n".join(lines)
 
     def _show_tool_usage_table(
         self, game: Game, tool_usage_stats: dict[str, dict[str, int]]
