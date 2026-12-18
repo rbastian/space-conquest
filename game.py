@@ -8,7 +8,9 @@ each other's home stars through fleet management and combat.
 import argparse
 import sys
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from src.engine.map_generator import generate_map
@@ -22,6 +24,9 @@ from src.models.game import Game
 from src.models.order import Order
 from src.players.registry import create_controller, is_human_spec
 from src.utils.serialization import load_game, save_game
+
+if TYPE_CHECKING:
+    from src.interface.tui_player import TUISession
 
 MAX_TURNS = 150
 
@@ -75,7 +80,7 @@ class GameOrchestrator:
             game: Initial game state
             p1_controller: Controller for player 1 (HumanPlayer or TUIPlayer)
             p2_controller: Controller for player 2 (HumanPlayer or TUIPlayer)
-            use_tui: If True, skip welcome message (TUI shows its own)
+            use_tui: Run interactive seats together in one Textual app
         """
         self.trajectory_path = trajectory_path
         self.controller_specs = controller_specs or {"p1": "human", "p2": "human"}
@@ -84,6 +89,7 @@ class GameOrchestrator:
         self.turn_executor = TurnExecutor()
         self.display = DisplayManager()
         self.use_tui = use_tui
+        self.tui: TUISession | None = None
         self.last_combat_events = []
         self.last_hyperspace_losses = []
         self.last_rebellion_events = []
@@ -110,9 +116,22 @@ class GameOrchestrator:
         try:
             logger = TrajectoryLogger(self.trajectory_path) if self.trajectory_path else None
             with logger or nullcontext() as log:
+                if self.use_tui:
+                    from src.interface.tui_player import TUIPlayer, TUISession
+
+                    human = next(
+                        (p for p in self.players.values() if isinstance(p, TUIPlayer)), None
+                    )
+                    if human:
+                        self.tui = TUISession(
+                            self.game, human.player_id, partial(self._run_turns, log)
+                        )
+                        self.tui.run()
+                        return self.game
                 self._run_turns(log)
         except KeyboardInterrupt:
-            print("\n\nGame interrupted by user. Exiting...")
+            if not self.use_tui:
+                print("\n\nGame interrupted by user. Exiting...")
             sys.exit(0)
         finally:
             for player in self.players.values():
@@ -144,7 +163,8 @@ class GameOrchestrator:
 
             orders = self._collect_player_orders(observations)
             self._execute_post_turn_logic(orders)
-            self.display.show_turn_comparison(self.game)
+            if not self.use_tui:
+                self.display.show_turn_comparison(self.game)
 
             # Movement and combat determine the outcome of the submitted orders.
             if not self.game.winner:
@@ -176,6 +196,9 @@ class GameOrchestrator:
             log.log_match_end(
                 game_id, self.game.winner, turns, self.game.winner is None, final_stats(self.game)
             )
+        if self.tui:
+            self.tui.app.call_later(self.tui.app.show_result, self.game, turns)
+            return
         if initial_winner is not None:
             return
         if self.game.winner:
@@ -202,6 +225,8 @@ class GameOrchestrator:
             self.last_hyperspace_losses = hyperspace_losses
             self.last_rebellion_events = rebellion_events
         except Exception as e:
+            if self.use_tui:
+                raise
             print(f"Error executing pre-turn logic: {e}")
             print("Game cannot continue. Exiting...")
             sys.exit(1)
@@ -216,15 +241,25 @@ class GameOrchestrator:
         """
         orders = {}
         for pid, controller in self.players.items():
+            if self.tui and not isinstance(controller, ControllerAdapter):
+                orders[pid] = self.tui.human_orders(self.game, pid)
+                continue
             try:
-                if isinstance(controller, ControllerAdapter) and pid in observations:
+                if self.tui:
+                    orders[pid] = self.tui.ai_orders(
+                        self.game,
+                        self.controller_specs[pid],
+                        partial(controller.get_orders, self.game, observations.get(pid)),
+                    )
+                elif isinstance(controller, ControllerAdapter) and pid in observations:
                     orders[pid] = controller.get_orders(self.game, observations[pid])
                 else:
                     orders[pid] = controller.get_orders(self.game)
             except KeyboardInterrupt:
                 raise  # Re-raise to be caught by outer try/except
             except Exception as e:
-                print(f"Error getting orders from {pid}: {e}")
+                if not self.use_tui:
+                    print(f"Error getting orders from {pid}: {e}")
                 orders[pid] = []
         return orders
 
@@ -239,6 +274,8 @@ class GameOrchestrator:
         try:
             self.game = self.turn_executor.execute_post_turn_logic(self.game, orders)
         except Exception as e:
+            if self.use_tui:
+                raise
             print(f"Error executing post-turn logic: {e}")
             print("Game cannot continue. Exiting...")
             sys.exit(1)
@@ -354,10 +391,12 @@ Examples:
 
     # Initialize game and player controllers
     if args.load:
-        print(f"Loading game from {args.load}...")
+        if not args.tui:
+            print(f"Loading game from {args.load}...")
         try:
             game = load_game(args.load)
-            print(f"Game loaded successfully (Turn {game.turn}, Seed {game.seed})")
+            if not args.tui:
+                print(f"Game loaded successfully (Turn {game.turn}, Seed {game.seed})")
         except FileNotFoundError:
             print(f"Error: File {args.load} not found.")
             sys.exit(1)
@@ -369,9 +408,11 @@ Examples:
     else:
         p1 = _build_seat("p1", args.p1, args.seed, args.tui)
         p2 = _build_seat("p2", args.p2, args.seed, args.tui)
-        print(f"Generating new map with seed {args.seed}...")
+        if not args.tui:
+            print(f"Generating new map with seed {args.seed}...")
         game = generate_map(args.seed, home_placement=args.home_placement)
-        print("Map generated successfully!")
+        if not args.tui:
+            print("Map generated successfully!")
 
     for player in (p1, p2):
         if isinstance(player, ControllerAdapter):
@@ -390,10 +431,12 @@ Examples:
 
     # Save if requested
     if args.save:
-        print(f"\nSaving game to {args.save}...")
+        if not args.tui:
+            print(f"\nSaving game to {args.save}...")
         try:
             save_game(final_game, args.save)
-            print("Game saved successfully!")
+            if not args.tui:
+                print("Game saved successfully!")
         except Exception as e:
             print(f"Error saving game: {e}")
 
