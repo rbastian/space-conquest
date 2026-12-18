@@ -460,13 +460,16 @@ class DisplayManager:
         self._show_victory_message(game)
 
         # Display final turn events
-        self._show_final_turn_events(game, combat_events, hyperspace_losses, rebellion_events)
+        print(self.format_final_turn(game, combat_events, rebellion_events))
+        print()
 
         # Display final map state (no fog-of-war)
-        self._show_final_map(game)
+        print(self.format_final_map(game))
+        print()
 
         # Display comparative statistics
-        self._show_statistics_table(game)
+        print(self.format_statistics(game))
+        print()
 
         # Display tool usage statistics if available
         if tool_usage_stats:
@@ -519,29 +522,30 @@ class DisplayManager:
         else:
             print("Game ended with unknown result.\n")
 
-    def _show_final_turn_events(
+    def format_final_turn(
         self,
         game: Game,
         combat_events: list["CombatEvent"],
-        hyperspace_losses: list["HyperspaceLoss"],
         rebellion_events: list["RebellionEvent"],
-    ) -> None:
-        """Display events from the final turn.
+        *,
+        hyperspace_losses: list["HyperspaceLoss"] | None = None,
+    ) -> str:
+        """Format events from the final turn.
 
         Priority order:
         1. Home star battles (with special formatting)
         2. Other combats
-        3. Fleet arrivals
+        3. Fleet arrivals and hyperspace losses
         4. Rebellions
         5. Production summary
 
         Args:
             game: Final game state
             combat_events: Combat events from final turn
-            hyperspace_losses: Hyperspace losses from final turn
             rebellion_events: Rebellion events from final turn
+            hyperspace_losses: Include fleet losses in the TUI report
         """
-        print("--- THE CLIMACTIC FINAL TURN ---\n")
+        lines = ["--- THE CLIMACTIC FINAL TURN ---", ""]
 
         # Identify home stars
         p1_home = game.players["p1"].home_star
@@ -553,13 +557,12 @@ class DisplayManager:
         other_combats = [e for e in combat_events if e.star_id not in home_stars]
 
         # Display home star battles with special formatting
-        if home_battles:
-            for event in home_battles:
-                self._display_home_star_battle(event, game)
+        for event in home_battles:
+            lines.extend(self._home_star_battle_lines(event, game))
 
         # Display other combats briefly
         if other_combats:
-            print("Other Battles:")
+            lines.append("Other Battles:")
             for event in other_combats:
                 if event.combat_type == "pvp":
                     attacker_name = self._get_display_name(event.attacker, game)
@@ -569,7 +572,7 @@ class DisplayManager:
                         if event.winner == "attacker"
                         else (defender_name if event.winner == "defender" else "tie")
                     )
-                    print(
+                    lines.append(
                         f"  {REPORT_EMOJIS['combat']} {event.star_id} ({event.star_name}): "
                         f"{attacker_name} ({event.attacker}) {event.attacker_ships} vs "
                         f"{defender_name} ({event.defender}) {event.defender_ships} "
@@ -584,42 +587,49 @@ class DisplayManager:
                     attacker_id_label = (
                         "(p1+p2)" if event.attacker == "combined" else f"({event.attacker})"
                     )
-                    print(
+                    lines.append(
                         f"  {REPORT_EMOJIS['combat']} {event.star_id} ({event.star_name}): "
                         f"{attacker_label} {attacker_id_label} {event.attacker_ships} vs "
                         f"NPC {event.defender_ships} "
                         f"-> {attacker_label if event.winner == 'attacker' else 'NPC'} wins"
                     )
-            print()
+            lines.append("")
 
         # Display fleet arrivals
-        self._show_fleet_arrivals(game)
+        lines.extend(self._fleet_arrival_lines(game))
+        if hyperspace_losses:
+            lines.append("Hyperspace Losses:")
+            for loss in hyperspace_losses:
+                lines.append(self._format_hyperspace_loss(loss, game))
+            lines.append("")
 
         # Display rebellions
         if rebellion_events:
-            print("Rebellions:")
+            lines.append("Rebellions:")
             for event in rebellion_events:
                 owner_name = self._get_display_name(event.owner, game)
                 outcome_str = "lost to rebels" if event.outcome == "lost" else "crushed rebellion"
-                print(
+                lines.append(
                     f"  {REPORT_EMOJIS['rebellion']} {event.star} ({event.star_name}): "
                     f"{owner_name} {outcome_str} "
                     f"({event.garrison_before} vs {event.rebel_ships} rebels)"
                 )
-            print()
+            lines.append("")
 
         # Display production summary
-        self._show_final_production_summary(game)
+        lines.extend(self._final_production_lines(game))
+        return "\n".join(lines).rstrip()
 
-    def _display_home_star_battle(self, event: "CombatEvent", game: Game) -> None:
-        """Display a home star battle with enhanced formatting.
+    def _home_star_battle_lines(self, event: "CombatEvent", game: Game) -> list[str]:
+        """Describe the forces, losses and outcome at a home star.
 
         Args:
             event: Combat event at a home star
             game: Current game state
         """
+        lines = []
         combat_emoji = REPORT_EMOJIS["combat"]
-        print(
+        lines.append(
             f"{combat_emoji} HOME STAR BATTLE at {event.star_id} ({event.star_name}) {combat_emoji}"
         )
 
@@ -639,26 +649,26 @@ class DisplayManager:
                 if attacker_arrival:
                     origin, distance = attacker_arrival[1], attacker_arrival[2]
                     attacker_line += f" (from {origin}, {distance} ly)"
-            print(attacker_line)
+            lines.append(attacker_line)
 
-            print(
+            lines.append(
                 f"  Defender: {defender_name} ({event.defender}) with {event.defender_ships} ships"
             )
-            print(
+            lines.append(
                 f"  Result: {attacker_name} {event.attacker_losses} casualties, "
                 f"{defender_name} {event.defender_losses} casualties"
             )
 
             if event.winner == "attacker":
-                print(
+                lines.append(
                     f"  {attacker_name} VICTORIOUS with {event.attacker_survivors} ships remaining!"
                 )
             elif event.winner == "defender":
-                print(
+                lines.append(
                     f"  {defender_name} HOLDS THE LINE with {event.defender_survivors} ships remaining!"
                 )
             else:
-                print("  MUTUAL DESTRUCTION - Both forces eliminated!")
+                lines.append("  MUTUAL DESTRUCTION - Both forces eliminated!")
 
             # Check if this resulted in game over
             p1_home = game.players["p1"].home_star
@@ -669,42 +679,46 @@ class DisplayManager:
                 event.winner == "defender" and event.defender != home_owner
             )
             if captured:
-                print("  >>> HOME STAR CAPTURED - GAME OVER <<<")
+                lines.append("  >>> HOME STAR CAPTURED - GAME OVER <<<")
         else:
             # NPC combat at home star (shouldn't happen, but handle it)
             attacker_label = "Combined forces" if event.attacker == "combined" else event.attacker
-            print(f"  Attacker: {attacker_label} with {event.attacker_ships} ships")
-            print(f"  Defender: NPC with {event.defender_ships} ships")
-            print(f"  Result: {event.winner or 'tie'} wins")
+            lines.append(f"  Attacker: {attacker_label} with {event.attacker_ships} ships")
+            lines.append(f"  Defender: NPC with {event.defender_ships} ships")
+            lines.append(f"  Result: {event.winner or 'tie'} wins")
 
-        print()
+        lines.append("")
+        return lines
 
-    def _show_fleet_arrivals(self, game: Game) -> None:
-        """Display which fleets would have arrived next turn.
+    def _fleet_arrival_lines(self, game: Game) -> list[str]:
+        """List which fleets would have arrived next turn.
 
         Since the game ended, we show fleets that are 1 turn away from arrival.
 
         Args:
             game: Final game state
         """
+        lines = []
         arriving_soon = [f for f in game.fleets if f.dist_remaining == 1]
 
         if arriving_soon:
-            print("Fleets Arriving Next Turn (never made it):")
+            lines.append("Fleets Arriving Next Turn (never made it):")
             for fleet in arriving_soon:
                 owner_name = self._get_display_name(fleet.owner, game)
-                print(
+                lines.append(
                     f"  {REPORT_EMOJIS['arrival']} {owner_name}: {fleet.ships} ships "
                     f"from {fleet.origin} to {fleet.dest}"
                 )
-            print()
+            lines.append("")
+        return lines
 
-    def _show_final_production_summary(self, game: Game) -> None:
-        """Display production summary by player for final turn.
+    def _final_production_lines(self, game: Game) -> list[str]:
+        """Summarize production by player for the final turn.
 
         Args:
             game: Final game state
         """
+        lines = []
         p1_stars = [s for s in game.stars if s.owner == "p1"]
         p2_stars = [s for s in game.stars if s.owner == "p2"]
 
@@ -716,29 +730,29 @@ class DisplayManager:
         )
 
         if p1_production > 0 or p2_production > 0:
-            print("Final Turn Production:")
+            lines.append("Final Turn Production:")
             if p1_production > 0:
                 p1_name = self._get_display_name("p1", game)
-                print(
+                lines.append(
                     f"  {REPORT_EMOJIS['production']} {p1_name} (p1): {p1_production} ships produced"
                 )
             if p2_production > 0:
                 p2_name = self._get_display_name("p2", game)
-                print(
+                lines.append(
                     f"  {REPORT_EMOJIS['production']} {p2_name} (p2): {p2_production} ships produced"
                 )
-            print()
+            lines.append("")
+        return lines
 
-    def _show_final_map(self, game: Game) -> None:
-        """Display final map state with NO fog-of-war.
+    def format_final_map(self, game: Game) -> str:
+        """Format the final map without fog of war.
 
         Shows all stars with their true ownership.
 
         Args:
             game: Final game state
         """
-        print("--- FINAL MAP STATE ---")
-        print("(All territories revealed)\n")
+        lines = ["--- FINAL MAP STATE ---", "(All territories revealed)", ""]
 
         # Create a grid to show all stars without fog-of-war
         grid = [[".."] * 12 for _ in range(10)]
@@ -748,42 +762,38 @@ class DisplayManager:
                 cell = f"@{star.id}"
             elif star.owner == "p2":
                 cell = f"#{star.id}"
-            elif star.npc_ships > 0:
-                cell = f"{star.base_ru}{star.id}"
             else:
                 cell = f"{star.base_ru}{star.id}"
             grid[star.y][star.x] = cell
 
-        # Print grid
-        for row in grid:
-            print(" ".join(row))
+        lines.extend(" ".join(row) for row in grid)
 
-        # Print legend
+        # Legend
         p1_name = self._get_display_name("p1", game)
         p2_name = self._get_display_name("p2", game)
-        print("\nLegend:")
-        print(f"  @X = {p1_name} (p1) controlled star")
-        print(f"  #X = {p2_name} (p2) controlled star")
-        print("  NX = NPC/unowned star (N = RU value)")
-        print("  .. = empty space")
+        lines.append("\nLegend:")
+        lines.append(f"  @X = {p1_name} (p1) controlled star")
+        lines.append(f"  #X = {p2_name} (p2) controlled star")
+        lines.append("  NX = NPC/unowned star (N = RU value)")
+        lines.append("  .. = empty space")
 
-        # Print star control summary
+        # Star control summary
         p1_stars = [s for s in game.stars if s.owner == "p1"]
         p2_stars = [s for s in game.stars if s.owner == "p2"]
 
-        print(f"\n{p1_name} (p1) controls: {', '.join(s.id for s in p1_stars) or 'none'}")
-        print(f"{p2_name} (p2) controls: {', '.join(s.id for s in p2_stars) or 'none'}")
-        print()
+        lines.append(f"\n{p1_name} (p1) controls: {', '.join(s.id for s in p1_stars) or 'none'}")
+        lines.append(f"{p2_name} (p2) controls: {', '.join(s.id for s in p2_stars) or 'none'}")
+        return "\n".join(lines)
 
-    def _show_statistics_table(self, game: Game) -> None:
-        """Display comparative statistics table.
+    def format_statistics(self, game: Game) -> str:
+        """Format comparative statistics table.
 
         Shows side-by-side comparison of final game state for both players.
 
         Args:
             game: Final game state
         """
-        print("--- FINAL STATISTICS ---\n")
+        lines = ["--- FINAL STATISTICS ---", ""]
 
         # Calculate statistics for each player
         stats = {}
@@ -819,21 +829,21 @@ class DisplayManager:
         p2_display = p2_name[:18] if len(p2_name) > 18 else p2_name
 
         col_width = max(len(p1_display), len(p2_display), 10) + 2
-        print(f"{'Metric':<25} {p1_display:>{col_width}} {p2_display:>{col_width}}")
-        print("-" * (27 + 2 * col_width))
-        print(
+        lines.append(f"{'Metric':<25} {p1_display:>{col_width}} {p2_display:>{col_width}}")
+        lines.append("-" * (27 + 2 * col_width))
+        lines.append(
             f"{'Stars Controlled':<25} {stats['p1']['stars']:>{col_width}} {stats['p2']['stars']:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Economic Output (RU/turn)':<25} {stats['p1']['production']:>{col_width}} {stats['p2']['production']:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Stationed Ships':<25} {stats['p1']['stationed']:>{col_width}} {stats['p2']['stationed']:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Ships in Transit':<25} {stats['p1']['in_transit']:>{col_width}} {stats['p2']['in_transit']:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Total Fleet Strength':<25} {stats['p1']['total_fleet']:>{col_width}} {stats['p2']['total_fleet']:>{col_width}}"
         )
 
@@ -849,20 +859,22 @@ class DisplayManager:
         p1_total_losses = p1_combat_losses + p1_hyperspace_losses + p1_rebellion_losses
         p2_total_losses = p2_combat_losses + p2_hyperspace_losses + p2_rebellion_losses
 
-        print(f"{'Ships Produced':<25} {p1_produced:>{col_width}} {p2_produced:>{col_width}}")
-        print(
+        lines.append(
+            f"{'Ships Produced':<25} {p1_produced:>{col_width}} {p2_produced:>{col_width}}"
+        )
+        lines.append(
             f"{'Ships Lost (Combat)':<25} {p1_combat_losses:>{col_width}} {p2_combat_losses:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Ships Lost (Hyperspace)':<25} {p1_hyperspace_losses:>{col_width}} {p2_hyperspace_losses:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Ships Lost (Rebellions)':<25} {p1_rebellion_losses:>{col_width}} {p2_rebellion_losses:>{col_width}}"
         )
-        print(
+        lines.append(
             f"{'Total Ships Lost':<25} {p1_total_losses:>{col_width}} {p2_total_losses:>{col_width}}"
         )
-        print()
+        return "\n".join(lines)
 
     def _show_tool_usage_table(
         self, game: Game, tool_usage_stats: dict[str, dict[str, int]]
@@ -1229,11 +1241,15 @@ class DisplayManager:
 
         print("\n--- Hyperspace Losses ---")
         for loss in losses:
-            owner_name = self._get_display_name(loss.owner, game) if game else loss.owner
-            print(
-                f"{REPORT_EMOJIS['hyperspace_loss']} Fleet lost in hyperspace: {loss.ships} ships ({owner_name}) from {loss.origin} to {loss.dest}"
-            )
+            print(self._format_hyperspace_loss(loss, game))
         print()
+
+    def _format_hyperspace_loss(self, loss: HyperspaceLoss, game: Game | None) -> str:
+        owner_name = self._get_display_name(loss.owner, game) if game else loss.owner
+        return (
+            f"{REPORT_EMOJIS['hyperspace_loss']} Fleet lost in hyperspace: "
+            f"{loss.ships} ships ({owner_name}) from {loss.origin} to {loss.dest}"
+        )
 
     def display_rebellion_results(
         self, rebellion_events: list[RebellionEvent], player_id: str, game: Game

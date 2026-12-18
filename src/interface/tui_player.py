@@ -1,48 +1,78 @@
-"""TUI-based player controller for Space Conquest."""
+"""Coordinate the game thread and the single Textual app for a match."""
 
-import sys
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
+from queue import SimpleQueue
+from threading import Thread
 
 from ..models.game import Game
 from ..models.order import Order
 from .tui_app import SpaceConquestTUI
 
 
+@dataclass(frozen=True)
 class TUIPlayer:
-    """Player controller using the terminal user interface (TUI)."""
+    """A human seat sharing the match's command input."""
 
-    def __init__(self, player_id: str):
-        """Initialize TUI player.
+    player_id: str
 
-        Args:
-            player_id: Player ID ("p1" or "p2")
-        """
-        self.player_id = player_id
 
-    def get_orders(self, game: Game) -> list[Order]:
-        """Get orders from player using TUI.
+class TUISession:
+    """One outstanding order request at a time, in the engine's seat order."""
 
-        Args:
-            game: Current game state
+    def __init__(self, game: Game, player_id: str, play: Callable[[], None]):
+        self.app = SpaceConquestTUI(game, player_id, session=self)
+        self.play = play
+        self.replies: SimpleQueue[list[Order] | BaseException | None] = SimpleQueue()
+        self.worker = Thread(target=self._play, name="game-loop")
+        self.error: BaseException | None = None
 
-        Returns:
-            List of orders submitted by the player
-
-        Raises:
-            KeyboardInterrupt: If player chooses to quit the game
-        """
-        # Create and run TUI app for this turn
-        app = SpaceConquestTUI(game, self.player_id)
-
+    def run(self) -> None:
         try:
-            orders = app.run(mouse=False)
-        except Exception:
-            # If the app was closed unexpectedly, treat as quit
-            print("\nGame interrupted. Exiting...")
-            sys.exit(0)
+            self.app.run(mouse=False)
+        finally:
+            # Wake the game thread even if Textual shut down unexpectedly. Finish
+            # all game and log writes before the orchestrator closes resources.
+            self.replies.put(None)
+            if self.worker.ident is not None:
+                self.worker.join()
+        if self.error is not None:
+            raise self.error
+        if not self.app.finished:
+            raise SystemExit(0)
 
-        # If orders is None, user quit via quit command
-        if orders is None:
-            print("\nGame interrupted by user. Exiting...")
-            sys.exit(0)
+    def _play(self) -> None:
+        try:
+            self.play()
+        except BaseException as error:
+            self.error = error
+            self.app.call_later(self.app.exit)
 
-        return orders if orders else []
+    def _wait_for_orders(self) -> list[Order]:
+        reply = self.replies.get()
+        if reply is None:
+            raise KeyboardInterrupt
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    def human_orders(self, game: Game, player_id: str) -> list[Order]:
+        # The engine mutates Game in place. Commands must always see one complete turn.
+        self.app.call_later(self.app.begin_turn, deepcopy(game), player_id)
+        return self._wait_for_orders()
+
+    def ai_orders(self, game: Game, name: str, choose: Callable[[], list[Order]]) -> list[Order]:
+        # A blocking controller cannot be interrupted by Textual. Only its reply
+        # goes back to the game thread, so a late result after quit is harmless.
+        replies = self.replies
+
+        def think() -> None:
+            try:
+                replies.put(choose())
+            except BaseException as error:
+                replies.put(error)
+
+        self.app.call_later(self.app.show_thinking, deepcopy(game), name)
+        Thread(target=think, name="controller", daemon=True).start()
+        return self._wait_for_orders()

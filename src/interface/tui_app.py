@@ -4,10 +4,17 @@ This module provides a modern Terminal User Interface using the Textual framewor
 It displays the game map, controlled stars, fleets in transit, and handles player input.
 """
 
+from __future__ import annotations
+
+from time import monotonic
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
 from rich.markup import escape
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Container, Horizontal
+from textual.containers import Container, Horizontal, VerticalScroll
 from textual.widgets import Footer, Header, Input, RichLog, Static
 
 from ..env.observation import build_observation
@@ -18,6 +25,9 @@ from ..utils.distance import chebyshev_distance
 from .command_parser import CommandParser, ErrorType, OrderParseError
 from .display import DisplayManager
 from .renderer import MapRenderer
+
+if TYPE_CHECKING:
+    from .tui_player import TUISession
 
 
 class MapPanel(Static):
@@ -149,6 +159,40 @@ class SpaceConquestTUI(App):
     ENABLE_COMMAND_PALETTE = False
 
     CSS = """
+    #board {
+        height: 28;
+    }
+
+    Screen.compact #board {
+        layout: horizontal;
+        height: 13;
+    }
+
+    Screen.compact #map_container {
+        width: 40;
+    }
+
+    Screen.compact #tables_row {
+        width: 1fr;
+        height: 13;
+    }
+
+    #thinking {
+        height: 1;
+        color: yellow;
+        text-style: bold;
+    }
+
+    #result {
+        align-horizontal: center;
+        border: solid cyan;
+    }
+
+    #result Static {
+        width: auto;
+        max-width: 100%;
+    }
+
     #map_container {
         height: 13;
         border: solid green;
@@ -181,7 +225,7 @@ class SpaceConquestTUI(App):
     }
 
     #terminal_container {
-        height: 10;
+        height: 1fr;
         border: solid cyan;
     }
 
@@ -234,11 +278,13 @@ class SpaceConquestTUI(App):
     """
 
     BINDINGS = [
-        Binding("ctrl+c", "quit", "Quit", show=True),
+        Binding("ctrl+c", "quit", "Quit", show=True, priority=True),
         Binding("ctrl+h", "show_help", "Help", show=True),
     ]
 
-    def __init__(self, game: Game, player_id: str, *args, **kwargs):
+    def __init__(
+        self, game: Game, player_id: str, *args, session: TUISession | None = None, **kwargs
+    ):
         """Initialize the TUI app.
 
         Args:
@@ -246,6 +292,16 @@ class SpaceConquestTUI(App):
             player_id: Player ID ("p1" or "p2")
         """
         super().__init__(*args, **kwargs)
+        self.session = session
+        self.accepting_orders = False
+        self.finished = False
+        self.opponent = ""
+        self.thinking_since = 0.0
+        self.thinking = Static(id="thinking", markup=False)
+        self.thinking.display = False
+        self.result = VerticalScroll(Static(markup=False), id="result")
+        self.result.border_subtitle = "Press any key to exit or use ↑/↓, PgUp/PgDn, Home/End to scroll"
+        self.result.display = False
         self.game = game
         self.player_id = player_id
         self.map_panel = None
@@ -261,78 +317,121 @@ class SpaceConquestTUI(App):
         """Create child widgets."""
         yield Header()
 
-        self.map_panel = MapPanel(id="map_container")
-        yield self.map_panel
+        with Container(id="board"):
+            self.map_panel = MapPanel(id="map_container")
+            yield self.map_panel
 
-        # Two side-by-side containers
-        with Horizontal(id="tables_row"):
-            # Left: Controlled Stars
-            stars_container = Container(id="stars_container")
-            stars_container.border_title = "Controlled Stars"
-            with stars_container:
-                self.stars_table = StarsTable()
-                yield self.stars_table
+            # Two side-by-side containers
+            with Horizontal(id="tables_row"):
+                # Left: Controlled Stars
+                stars_container = Container(id="stars_container")
+                stars_container.border_title = "Controlled Stars"
+                with stars_container:
+                    self.stars_table = StarsTable()
+                    yield self.stars_table
 
-            # Right: Fleets in Hyperspace
-            fleets_container = Container(id="fleets_container")
-            fleets_container.border_title = "Fleets in Hyperspace"
-            with fleets_container:
-                self.fleets_table = FleetsTable()
-                yield self.fleets_table
+                # Right: Fleets in Hyperspace
+                fleets_container = Container(id="fleets_container")
+                fleets_container.border_title = "Fleets in Hyperspace"
+                with fleets_container:
+                    self.fleets_table = FleetsTable()
+                    yield self.fleets_table
 
         # Terminal with integrated input
         terminal_container = Container(id="terminal_container")
         terminal_container.border_title = "Terminal"
         with terminal_container:
+            yield self.thinking
             yield self.terminal_panel
             with Horizontal(id="input_row"):
                 yield Static(f"{self.player_id}> ", id="prompt_label")
                 yield Input(placeholder="", id="command_input")
 
+        yield self.result
         yield Footer()
 
+    def on_resize(self, event: events.Resize) -> None:
+        self.screen.set_class(event.size.height < 40, "compact")
+
     def on_mount(self) -> None:
-        """Handle mount event."""
-        # Update displays on mount
-        self.refresh_display()
-
-        # Show initial welcome and turn info
-        if self.terminal_panel:
-            player = self.game.players[self.player_id]
-            self.terminal_panel.show_info(
-                f"[bold cyan]Turn {self.game.turn} - {player.id.upper()}[/bold cyan]"
-            )
-            self.terminal_panel.write("")
-
-            # Show combat events from last turn if any (filtered by fog of war)
-            if hasattr(self.game, "combats_last_turn") and self.game.combats_last_turn:
-                for event_dict in self.game.combats_last_turn:
-                    # Only show events at stars the player has visited
-                    star_id = event_dict.get("star_id")
-                    if star_id and star_id in player.visited_stars:
-                        # Convert dict to object for display (simple namespace works)
-                        from types import SimpleNamespace
-
-                        event = SimpleNamespace(**event_dict)
-                        self.terminal_panel.add_combat_report(event, self.game, self.player_id)
-
-            # Show hyperspace losses from last turn if any
-            if (
-                hasattr(self.game, "hyperspace_losses_last_turn")
-                and self.game.hyperspace_losses_last_turn
-            ):
-                for loss_dict in self.game.hyperspace_losses_last_turn:
-                    if loss_dict.get("owner") == self.player_id:
-                        from types import SimpleNamespace
-
-                        loss = SimpleNamespace(**loss_dict)
-                        self.terminal_panel.add_hyperspace_loss(loss, self.game)
-
-            self.terminal_panel.show_info("Type 'help' for commands or start issuing orders")
-            self.terminal_panel.write("")
-
-        # Focus the input field so user can start typing immediately
         self.set_focus_to_input()
+        if self.session:
+            self.set_interval(0.125, self._tick_spinner)
+            self.session.worker.start()
+        else:
+            self.begin_turn(self.game, self.player_id)
+
+    def begin_turn(self, game: Game, player_id: str) -> None:
+        """Open the command line for this seat, clearing the other seat's history."""
+        self.thinking.display = False
+        self.opponent = ""
+        if player_id != self.player_id:
+            self.terminal_panel.clear()
+            self.query_one(Input).clear()
+        self.player_id = player_id
+        self.query_one("#prompt_label", Static).update(f"{player_id}> ")
+        self.update_game_state(game)
+        self.accepting_orders = True
+        terminal = self.terminal_panel
+        terminal.show_info(f"[bold cyan]Turn {game.turn} - {player_id.upper()}[/bold cyan]")
+        terminal.write("")
+        obs = build_observation(game, player_id)
+        for event in obs.combats_last_turn:
+            terminal.add_combat_report(SimpleNamespace(**event), game, player_id)
+        for loss in obs.hyperspace_losses_last_turn:
+            terminal.add_hyperspace_loss(SimpleNamespace(**loss), game)
+        for rebellion in obs.rebellions_last_turn:
+            terminal.show_info(
+                escape(f"Rebellion at {rebellion['star_name']}: {rebellion['outcome']}")
+            )
+        terminal.show_info("Type 'help' for commands or start issuing orders")
+        terminal.write("")
+        self.set_focus_to_input()
+
+    def show_thinking(self, game: Game, name: str) -> None:
+        """Keep the human's view available even when the AI moves first."""
+        self.update_game_state(game)
+        self.opponent = name
+        self.thinking_since = monotonic()
+        self._tick_spinner()
+        self.thinking.display = True
+
+    def _tick_spinner(self) -> None:
+        if self.opponent:
+            elapsed = monotonic() - self.thinking_since
+            frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+            frame = frames[int(elapsed * 8) % len(frames)]
+            self.thinking.update(f"{frame} {self.opponent} is thinking... {int(elapsed)}s")
+
+    def show_result(self, game: Game, turns: int, report: str) -> None:
+        """Show the deciding turn, statistics and revealed map in one scrollable report."""
+        self.finished = True
+        self.opponent = ""
+        self.thinking.display = False
+        self.query_one("#board").display = False
+        self.query_one("#terminal_container").display = False
+        self.query_one(Footer).display = False
+        if game.winner == "draw":
+            outcome = "Draw! Both home stars were captured."
+        elif game.winner:
+            outcome = f"{game.winner.upper()} wins by capturing the enemy home star!"
+        else:
+            outcome = f"Turn cap ({turns}) reached without a winner."
+        heading = f"CONQUEST COMPLETE\n{outcome}\nGame Duration: {turns} turns     Seed: {game.seed}"
+        stats = self.display_manager.format_statistics(game)
+        final_map = self.display_manager.format_final_map(game)
+        # Lead with the deciding battles on conquest and the standings at the turn cap.
+        sections = (report, stats) if game.winner else (stats, report)
+        self.result.query_one(Static).update("\n\n".join((heading, *sections, final_map)))
+        self.result.display = True
+        self.result.focus()
+
+    async def on_event(self, event: events.Event) -> None:
+        if self.finished and isinstance(event, events.Key):
+            if event.key not in {"up", "down", "pageup", "pagedown", "home", "end"}:
+                self.exit()
+                return
+        await super().on_event(event)
 
     def set_focus_to_input(self) -> None:
         """Set focus to the command input field."""
@@ -359,15 +458,7 @@ class SpaceConquestTUI(App):
         """
         self.game = new_game
 
-        # Update map
-        if self.map_panel:
-            self.map_panel.update_map(self.game, self.player_id)
-
-        # Update tables
-        if self.stars_table:
-            self.stars_table.update_table(self.game, self.player_id)
-        if self.fleets_table:
-            self.fleets_table.update_table(self.game, self.player_id)
+        self.refresh_display()
 
     def show_combat_results(self, events) -> None:
         """Display combat reports in the terminal panel.
@@ -415,18 +506,6 @@ class SpaceConquestTUI(App):
 
         cmd_lower = command.lower()
 
-        # Handle special commands
-        if cmd_lower in ("done", "end"):
-            count = len(self.orders)
-            if count == 0:
-                terminal.show_response("Submitting 0 orders (passing turn)...")
-            else:
-                terminal.show_response(f"Submitted {count} order{'s' if count != 1 else ''}")
-            terminal.write("")
-            # Exit the app and return orders
-            self.exit(self.orders)
-            return
-
         if cmd_lower in ("list", "ls"):
             if not self.orders:
                 terminal.show_info("No orders queued")
@@ -438,17 +517,6 @@ class SpaceConquestTUI(App):
                         f"  {i}. Move {order.ships} ships: {order.from_star} -> {order.to_star}"
                     )
                 terminal.write("")
-            self.set_focus_to_input()
-            return
-
-        if cmd_lower in ("clear", "reset"):
-            count = len(self.orders)
-            self.orders.clear()
-            self.commitment_tracker.clear()
-            if count == 0:
-                terminal.show_info("No orders to clear")
-            else:
-                terminal.show_response(f"Cleared {count} order{'s' if count != 1 else ''}")
             self.set_focus_to_input()
             return
 
@@ -477,10 +545,38 @@ class SpaceConquestTUI(App):
             return
 
         if cmd_lower in ("quit", "exit", "q"):
-            # Exit the app with None to signal quit (not just submitting turn)
-            terminal.show_info("Exiting game...")
+            self.exit()
+            return
+
+        if not self.accepting_orders:
+            terminal.show_response("Your opponent is still playing.", is_error=True)
+            return
+
+        # Handle special commands
+        if cmd_lower in ("done", "end"):
+            count = len(self.orders)
+            if count == 0:
+                terminal.show_response("Submitting 0 orders (passing turn)...")
+            else:
+                terminal.show_response(f"Submitted {count} order{'s' if count != 1 else ''}")
             terminal.write("")
-            self.exit(None)  # Return None to indicate quit, not submission
+            self.accepting_orders = False
+            orders = self.get_orders()
+            if self.session:
+                self.session.replies.put(orders)
+            else:
+                self.exit(orders)
+            return
+
+        if cmd_lower in ("clear", "reset"):
+            count = len(self.orders)
+            self.orders.clear()
+            self.commitment_tracker.clear()
+            if count == 0:
+                terminal.show_info("No orders to clear")
+            else:
+                terminal.show_response(f"Cleared {count} order{'s' if count != 1 else ''}")
+            self.set_focus_to_input()
             return
 
         # Try to parse as order
@@ -694,7 +790,7 @@ class SpaceConquestTUI(App):
         """
         player = self.game.players[self.player_id]
 
-        terminal.show_info(f"[bold]Turn {self.game.turn} - {player.id.upper()}[/bold]")
+        terminal.show_info(f"[bold]{player.id.upper()} status (turn {self.game.turn})[/bold]")
         terminal.write("")
 
         # Calculate totals
