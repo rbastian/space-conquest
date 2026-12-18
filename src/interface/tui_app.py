@@ -781,7 +781,7 @@ class SpaceConquestTUI(App):
         """
         player = self.game.players[self.player_id]
 
-        terminal.show_info(f"[bold]Turn {self.game.turn} - {player.id.upper()}[/bold]")
+        terminal.show_info(f"[bold]{player.id.upper()} status (turn {self.game.turn})[/bold]")
         terminal.write("")
 
         # Calculate totals
