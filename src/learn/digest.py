@@ -66,16 +66,31 @@ MAX_DIGEST_CHARS = 40_000
 # Longest plan line kept in a digest.
 MAX_PLAN_LINE_CHARS = 400
 
+_SEATS = ("p1", "p2")
+
+# Droppable line kinds, the last to be thinned first.
+_TOTALS, _COMBAT, _REBELLION, _LOSS, _PLAN = range(5)
+_KEEP = -1
+
 
 def is_complete(records: Sequence[dict[str, Any]]) -> bool:
     """True when the records hold a ``match_start`` and a ``match_end`` record."""
-    raise NotImplementedError
+    return {"match_start", "match_end"} <= {r["type"] for r in records}
 
 
 def star_names(records: Sequence[dict[str, Any]]) -> set[str]:
     """Every distinct non-blank star ``name`` in the ``ground_truth`` records and the
     step observations. Reflect forbids these names in written lessons."""
-    raise NotImplementedError
+    names: set[str] = set()
+    for record in records:
+        if record["type"] == "ground_truth":
+            stars = record["stars"]
+        elif record["type"] == "step":
+            stars = record["obs"]["stars"]
+        else:
+            continue
+        names.update(star["name"] for star in stars if star["name"].strip())
+    return names
 
 
 def build_digest(records: Sequence[dict[str, Any]]) -> str:
@@ -83,4 +98,164 @@ def build_digest(records: Sequence[dict[str, Any]]) -> str:
 
     Raises ``ValueError`` when ``is_complete(records)`` is false.
     """
-    raise NotImplementedError
+    if not is_complete(records):
+        raise ValueError("trajectory needs both match_start and match_end records")
+    start = next(r for r in records if r["type"] == "match_start")
+    end = next(r for r in records if r["type"] == "match_end")
+    steps = [r for r in records if r["type"] == "step"]
+    truths = {r["turn"]: r for r in records if r["type"] == "ground_truth"}
+    # A loaded game that was already over has no steps, so no known homes.
+    homes = {s["player_id"]: s["obs"]["home_star"] for s in steps}
+    names = {star["id"]: star["name"] for gt in truths.values() for star in gt["stars"]}
+
+    seats = " ".join(f"{pid}={start['controllers'].get(pid, '?')}" for pid in _SEATS)
+    header = [f"Seats: {seats}"]
+    placed = [
+        f"{pid}={homes[pid]} ({names.get(homes[pid], '?')})" if pid in homes else f"{pid}=?"
+        for pid in _SEATS
+    ]
+    header.append(f"Homes: {' '.join(placed)}")
+
+    # (turn, kind to thin by, text)
+    body = [(turn, _TOTALS, _totals_line(gt, homes)) for turn, gt in truths.items()]
+    body += _event_lines(steps, set(homes.values()))
+    body += _plan_lines(steps)
+    body.sort(key=lambda entry: entry[0])
+
+    footer = [_decided_line(end, homes, truths)]
+    footer += [
+        f"Final stats {key}: p1={value.get('p1')} p2={value.get('p2')}"
+        for key, value in end["final_stats"].items()
+    ]
+
+    used = sum(len(line) + 1 for line in header + footer)
+    middle = _fit(body, MAX_DIGEST_CHARS - used)
+    return "".join(f"{line}\n" for line in header + middle + footer)
+
+
+def _totals_line(truth: dict[str, Any], homes: dict[str, str]) -> str:
+    parts = []
+    for pid in _SEATS:
+        stars = sum(1 for s in truth["stars"] if s["owner"] == pid)
+        ships = sum(s["stationed_ships"].get(pid, 0) for s in truth["stars"])
+        ships += sum(f["ships"] for f in truth["fleets"] if f["owner"] == pid)
+        garrison = sum(
+            s["stationed_ships"].get(pid, 0) for s in truth["stars"] if s["id"] == homes.get(pid)
+        )
+        parts.append(f"{pid} stars={stars} ships={ships} home={garrison}")
+    return f"T{truth['turn']} {' | '.join(parts)}"
+
+
+def _event_lines(
+    steps: Sequence[dict[str, Any]], home_stars: set[str]
+) -> list[tuple[int, int, str]]:
+    """One line per distinct combat, hyperspace loss and rebellion."""
+    found: dict[tuple, tuple[int, int, str]] = {}
+    for step in steps:
+        turn, obs = step["turn"], step["obs"]
+        for c in obs["combats_last_turn"]:
+            key = (
+                "combat",
+                turn,
+                c["star_id"],
+                c["attacker"],
+                c["defender"],
+                c["attacker_ships"],
+                c["defender_ships"],
+            )
+            line = (
+                f"T{turn} combat at {c['star_id']} ({c['star_name']}): "
+                f"{c['attacker']} {c['attacker_ships']} vs {c['defender']} {c['defender_ships']}, "
+                f"winner {c['winner'] or 'tie'}, "
+                f"survivors {c['attacker_survivors']}/{c['defender_survivors']}"
+            )
+            found[key] = (turn, _KEEP if c["star_id"] in home_stars else _COMBAT, line)
+        for h in obs["hyperspace_losses_last_turn"]:
+            line = (
+                f"T{turn} hyperspace loss: {h['owner']} lost {h['ships']} ships "
+                f"({h['origin']}->{h['dest']})"
+            )
+            found[("loss", turn, h["fleet_id"])] = (turn, _LOSS, line)
+        for r in obs["rebellions_last_turn"]:
+            line = (
+                f"T{turn} rebellion at {r['star']} ({r['star_name']}): {r['owner']} garrison "
+                f"{r['garrison_before']} vs {r['rebel_ships']} rebels, {r['outcome']}"
+            )
+            found[("rebellion", turn, r["star"])] = (turn, _REBELLION, line)
+    return list(found.values())
+
+
+def _plan_lines(steps: Sequence[dict[str, Any]]) -> list[tuple[int, int, str]]:
+    """A line each time a seat's logged strategy changes."""
+    lines = []
+    previous: dict[str, str] = {}
+    for step in steps:
+        plan = (step.get("meta") or {}).get("plan")
+        if not plan or plan.get("strategy") is None:
+            continue
+        turn, pid, strategy = step["turn"], step["player_id"], str(plan["strategy"])
+        if previous.get(pid) == strategy:
+            continue
+        previous[pid] = strategy
+        threats = "; ".join(str(t) for t in plan.get("threats") or [])
+        intents = "; ".join(_intent_text(i) for i in plan.get("intents") or [])
+        line = f"T{turn} {pid} plan: {strategy} | threats: {threats} | intents: {intents}"
+        # Model text may hold newlines; a plan stays on one line.
+        lines.append((turn, _PLAN, " ".join(line.split())[:MAX_PLAN_LINE_CHARS]))
+    return lines
+
+
+def _intent_text(intent: Any) -> str:
+    if not isinstance(intent, dict):
+        return str(intent)
+    reason = intent.get("reason")
+    return f"{intent.get('action', '')}" + (f" ({reason})" if reason else "")
+
+
+def _decided_line(
+    end: dict[str, Any], homes: dict[str, str], truths: dict[int, dict[str, Any]]
+) -> str:
+    winner = end["winner"]
+    truncated = "true" if end["truncated"] else "false"
+    line = f"Decided: winner={winner or 'none'} turn={end['turns']} truncated={truncated}"
+    loser = {"p1": "p2", "p2": "p1"}.get(winner)
+    if loser not in homes:
+        return line
+    home = homes[loser]
+    line += f" loser_home={home}"
+    if not truths:
+        return line
+    # The deciding battle is in no observation; show what led up to it.
+    turn = max(truths)
+    truth = truths[turn]
+    garrison = sum(s["stationed_ships"].get(loser, 0) for s in truth["stars"] if s["id"] == home)
+    inbound = [
+        f"{f['ships']} ships {f['dist_remaining']} turns out"
+        for f in truth["fleets"]
+        if f["owner"] == winner and f["dest"] == home
+    ]
+    return (
+        f"{line}; at T{turn} loser home garrison {garrison}, "
+        f"winner fleets bound for it: {', '.join(inbound) or 'none'}"
+    )
+
+
+def _fit(body: Sequence[tuple[int, int, str]], budget: int) -> list[str]:
+    """The body lines that fit ``budget`` characters, newlines included.
+
+    Lines marked ``_KEEP`` always stay. The other kinds take the remaining room in
+    priority order; a kind that does not fit whole keeps every n-th line, so what is
+    left still spans the game.
+    """
+    kept = {i for i, (_, kind, _) in enumerate(body) if kind == _KEEP}
+    budget -= sum(len(body[i][2]) + 1 for i in kept)
+    for wanted in (_TOTALS, _COMBAT, _REBELLION, _LOSS, _PLAN):
+        group = [i for i, (_, kind, _) in enumerate(body) if kind == wanted]
+        for stride in range(1, len(group) + 1):
+            chosen = group[::stride]
+            size = sum(len(body[i][2]) + 1 for i in chosen)
+            if size <= budget:
+                kept.update(chosen)
+                budget -= size
+                break
+    return [text for i, (_, _, text) in enumerate(body) if i in kept]
