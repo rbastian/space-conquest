@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any
 
 import anthropic
 
 from ..env.observation import PlayerObservation
+from ..learn.lessons import lessons_hash
 from ..models.order import Order
 from .claude_common import resolve_model
 from .llm_v1_common import (
@@ -19,6 +21,7 @@ from .llm_v1_common import (
     TOOL_SPECS,
     FinalizedTurn,
     Plan,
+    build_system_prompt,
     build_user_message,
     prune_expired_intents,
     run_tool,
@@ -82,12 +85,17 @@ class ClaudeV1Player:
         model: str = "sonnet",
         client: Any | None = None,
         max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
+        lessons: Sequence[str] | None = None,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
 
         self.model: str = resolve_model(model)
         self.max_tool_rounds: int = max_tool_rounds
         self.plan: Plan = Plan()
+        self.lessons: list[str] | None = None if lessons is None else list(lessons)
+        self._system_blocks: list[dict[str, Any]] = [
+            {**SYSTEM_BLOCKS[0], "text": build_system_prompt(self.lessons)}
+        ]
 
         if client is None:
             api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
@@ -131,7 +139,10 @@ class ClaudeV1Player:
             for key, total in self.usage_stats().items()
             if key.endswith("_tokens")
         }
-        return {"plan": asdict(self.plan), **tokens}
+        meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
+        if self.lessons is not None:
+            meta["lessons_hash"] = lessons_hash(self.lessons)
+        return meta
 
     def _record_usage(self, usage_obj: Any) -> None:
         if usage_obj is None:
@@ -160,7 +171,7 @@ class ClaudeV1Player:
                 response = self._client.messages.create(
                     model=self.model,
                     max_tokens=DEFAULT_MAX_TOKENS,
-                    system=SYSTEM_BLOCKS,
+                    system=self._system_blocks,
                     messages=messages.copy(),
                     tools=TOOLS,
                     tool_choice={"type": "auto"},

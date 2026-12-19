@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any, cast
 
@@ -12,14 +13,15 @@ import openai
 from openai.types.responses import FunctionToolParam, Response, ResponseInputParam, ResponseUsage
 
 from ..env.observation import PlayerObservation
+from ..learn.lessons import lessons_hash
 from ..models.order import Order
 from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
     FINALIZE_NUDGE,
-    SYSTEM_PROMPT,
     TOOL_SPECS,
     FinalizedTurn,
     Plan,
+    build_system_prompt,
     build_user_message,
     prune_expired_intents,
     run_tool,
@@ -40,11 +42,14 @@ class OpenAIV1Player:
         model: str = DEFAULT_MODEL_ALIAS,
         client: Any | None = None,
         max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
+        lessons: Sequence[str] | None = None,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
         self.model = resolve_model(model)
         self.max_tool_rounds = max_tool_rounds
         self.plan = Plan()
+        self.lessons: list[str] | None = None if lessons is None else list(lessons)
+        self._instructions = build_system_prompt(self.lessons)
         self._owns_client = client is None
         if client is None:
             api_key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -80,7 +85,10 @@ class OpenAIV1Player:
             for key, total in self._usage.items()
             if key.endswith("_tokens")
         }
-        return {"plan": asdict(self.plan), **tokens}
+        meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
+        if self.lessons is not None:
+            meta["lessons_hash"] = lessons_hash(self.lessons)
+        return meta
 
     def _record_usage(self, usage: ResponseUsage | None) -> None:
         if usage is None:
@@ -120,7 +128,7 @@ class OpenAIV1Player:
             self._usage["calls"] += 1
             response: Response = self._client.responses.create(
                 model=self.model,
-                instructions=SYSTEM_PROMPT,
+                instructions=self._instructions,
                 tools=TOOLS,
                 input=inputs,
                 previous_response_id=previous_id,

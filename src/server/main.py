@@ -92,6 +92,9 @@ async def list_opponents():
         OpponentInfo(id="bot:greedy", label="Bot: Greedy Expansion", available=True),
         OpponentInfo(id="bot:passive", label="Bot: Passive", available=True),
         OpponentInfo(id="claude:v1", label="Claude AI (v1 Tactical)", available=has_key),
+        OpponentInfo(
+            id="claude:v1:lessons", label="Claude AI (v1 Tactical + Lessons)", available=has_key
+        ),
         OpponentInfo(id="claude:v0", label="Claude AI (v0 Minimalist)", available=has_key),
     ]
 

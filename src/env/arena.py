@@ -325,8 +325,15 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="python -m src.env.arena",
         description="Run paired-seed headless Space Conquest matches between two controllers.",
     )
-    parser.add_argument("--a", required=True, metavar="SPEC", help="Controller spec for side A.")
-    parser.add_argument("--b", required=True, metavar="SPEC", help="Controller spec for side B.")
+    parser.add_argument(
+        "--a",
+        required=True,
+        metavar="SPEC",
+        help="Controller spec for side A (v1 LLM specs take a :lessons suffix).",
+    )
+    parser.add_argument(
+        "--b", required=True, metavar="SPEC", help="Controller spec for side B (as --a)."
+    )
     parser.add_argument(
         "--num-seeds",
         type=int,
