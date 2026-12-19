@@ -349,14 +349,14 @@ Examples:
         type=str,
         default="human",
         metavar="SPEC",
-        help="Controller spec for player 1 (default: human)",
+        help="Controller spec for player 1 (default: human; v1 AI specs take a :lessons suffix)",
     )
     parser.add_argument(
         "--p2",
         type=str,
         default="human",
         metavar="SPEC",
-        help="Controller spec for player 2 (default: human)",
+        help="Controller spec for player 2 (default: human; v1 AI specs take a :lessons suffix)",
     )
     parser.add_argument(
         "--home-placement",

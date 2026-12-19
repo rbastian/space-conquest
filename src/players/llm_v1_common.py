@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from ..env.observation import ObservedStar, PlayerObservation, observation_to_dict
+from ..learn.lessons import format_lessons_section
 from ..models.order import Order
 from .tactical import (
     compute_tactical_summary,
@@ -20,6 +22,12 @@ MIN_TOOL_ROUNDS = 1
 DEFAULT_TOOL_ROUNDS = 3
 MAX_TOOL_ROUNDS = 5
 FINALIZE_NUDGE = "Please call finalize_turn now with your orders."
+
+
+def build_system_prompt(lessons: Sequence[str] | None) -> str:
+    """Return ``SYSTEM_PROMPT``, followed by the lessons section when there are lessons."""
+    section = format_lessons_section(lessons or [])
+    return f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
 
 
 def validate_tool_rounds(max_tool_rounds: int) -> None:
