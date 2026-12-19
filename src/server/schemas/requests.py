@@ -12,7 +12,10 @@ class CreateGameRequest(BaseModel):
     home_placement: HomePlacement = "corners"
     opponent: str = Field(
         default="human",
-        description="Opponent controller spec (e.g., human, bot:greedy, bot:passive, claude:v1)",
+        description=(
+            "Opponent controller spec (e.g., human, bot:greedy, bot:passive, claude:v1; "
+            "append :lessons to a v1 LLM spec to use the shared lessons)"
+        ),
     )
 
 

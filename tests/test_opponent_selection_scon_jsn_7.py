@@ -167,6 +167,11 @@ def opponent_list(has_key: bool) -> list[dict]:
         {"id": "bot:greedy", "label": "Bot: Greedy Expansion", "available": True},
         {"id": "bot:passive", "label": "Bot: Passive", "available": True},
         {"id": "claude:v1", "label": "Claude AI (v1 Tactical)", "available": has_key},
+        {
+            "id": "claude:v1:lessons",
+            "label": "Claude AI (v1 Tactical + Lessons)",
+            "available": has_key,
+        },
         {"id": "claude:v0", "label": "Claude AI (v0 Minimalist)", "available": has_key},
     ]
 
