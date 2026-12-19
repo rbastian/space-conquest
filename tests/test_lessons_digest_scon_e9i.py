@@ -305,3 +305,49 @@ def test_a_150_turn_game_without_plans_keeps_every_totals_line(passive):
     assert len(re.findall(r"^T\d+ p1 stars=", text, flags=re.MULTILINE)) == len(
         expected_totals(passive)
     )
+
+
+# --- Other writers and thinning ----------------------------------------------------
+
+
+def test_steps_without_meta_or_plan_are_accepted(greedy):
+    records = [dict(r) for r in greedy]
+    steps = of_type(records, "step")
+    for i, step in enumerate(steps):
+        if i % 3 == 0:
+            step.pop("meta")
+        else:
+            step["meta"] = None if i % 3 == 1 else {"input_tokens": 1}
+    assert not re.search(r"^T\d+ p[12] plan", build_digest(records), flags=re.MULTILINE)
+
+
+def test_a_game_that_was_already_over_has_no_steps(greedy):
+    records = [r for r in greedy if r["type"] in ("match_start", "match_end")]
+    lines = lines_of(records)
+    assert "Homes: p1=? p2=?" in lines
+    assert any(line.startswith("Decided: ") for line in lines)
+
+
+def test_thinning_keeps_every_home_combat(greedy):
+    home = homes(greedy)["p1"]
+    template = of_type(greedy, "step")[0]
+    fight = {
+        "star_name": "Home",
+        "attacker": "p2",
+        "defender": "p1",
+        "defender_ships": 1,
+        "winner": "defender",
+        "attacker_survivors": 0,
+        "defender_survivors": 1,
+    }
+    extra = []
+    for turn in range(1000, 1200):
+        combats = [{**fight, "star_id": home, "attacker_ships": 1}]
+        combats += [{**fight, "star_id": "Z", "attacker_ships": n} for n in range(5)]
+        obs = {**template["obs"], "combats_last_turn": combats}
+        extra.append({**template, "turn": turn, "obs": obs})
+    text = build_digest([*greedy[:-1], *extra, greedy[-1]])
+    assert len(text) <= MAX_DIGEST_CHARS
+    at_home = re.findall(rf"^T1[01]\d\d combat at {home} ", text, flags=re.MULTILINE)
+    assert len(at_home) == 200
+    assert 0 < len(re.findall(r"^T\d+ combat at Z ", text, flags=re.MULTILINE)) < 1000
