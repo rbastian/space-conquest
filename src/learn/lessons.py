@@ -22,6 +22,8 @@ Sizes are counted in Python ``str`` characters (code points) of the whole file t
 
 from __future__ import annotations
 
+import hashlib
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -59,7 +61,9 @@ def parse_lessons(text: str) -> list[str]:
     stripping are skipped. No size check here. ``parse_lessons(render_lessons(b)) == b``
     for every valid ``b``.
     """
-    raise NotImplementedError
+    # Split on "\n" only: str.splitlines would also break a lesson at e.g. U+2028.
+    stripped = (line[2:].strip() for line in text.split("\n") if line.startswith("- "))
+    return [lesson for lesson in stripped if lesson]
 
 
 def render_lessons(bullets: Sequence[str]) -> str:
@@ -70,13 +74,22 @@ def render_lessons(bullets: Sequence[str]) -> str:
     leading/trailing whitespace (so the round trip through ``parse_lessons`` is exact).
     Does not check ``MAX_BULLETS`` or ``MAX_WRITE_CHARS``; reflect does that.
     """
-    raise NotImplementedError
+    for lesson in bullets:
+        # "\r" counts as a newline: reading the file back would split the lesson there.
+        if not lesson or lesson != lesson.strip() or "\n" in lesson or "\r" in lesson:
+            raise LessonsError(f"invalid lesson: {lesson!r}")
+    if not bullets:
+        return TITLE + "\n"
+    return "".join([TITLE, "\n\n", *(f"- {lesson}\n" for lesson in bullets)])
 
 
 def resolve_lessons_path(path: Path | None = None) -> Path:
     """Return ``path`` if given, else ``$SPACE_CONQUEST_LESSONS`` if set and non-blank,
     else ``DEFAULT_LESSONS_PATH``. The environment is read on every call."""
-    raise NotImplementedError
+    if path is not None:
+        return path
+    override = os.environ.get(LESSONS_PATH_ENV, "")
+    return Path(override) if override.strip() else DEFAULT_LESSONS_PATH
 
 
 def load_lessons(path: Path | None = None) -> list[str]:
@@ -87,7 +100,14 @@ def load_lessons(path: Path | None = None) -> list[str]:
     Otherwise returns ``parse_lessons(text)`` (possibly ``[]``). The bullet count is
     not checked here.
     """
-    raise NotImplementedError
+    resolved = resolve_lessons_path(path)
+    try:
+        text = resolved.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    if len(text) > MAX_LOAD_CHARS:
+        raise LessonsError(f"lessons file {resolved} is longer than {MAX_LOAD_CHARS} characters")
+    return parse_lessons(text)
 
 
 def lessons_hash(bullets: Sequence[str]) -> str:
@@ -96,7 +116,7 @@ def lessons_hash(bullets: Sequence[str]) -> str:
     The first 12 lowercase hex characters of SHA-256 of ``"\\n".join(bullets)`` encoded
     as UTF-8. ``lessons_hash([])`` is defined (hash of the empty string).
     """
-    raise NotImplementedError
+    return hashlib.sha256("\n".join(bullets).encode("utf-8")).hexdigest()[:12]
 
 
 def format_lessons_section(bullets: Sequence[str]) -> str:
@@ -105,4 +125,6 @@ def format_lessons_section(bullets: Sequence[str]) -> str:
     Non-empty: ``SECTION_HEADER``, then ``"\\n- <lesson>"`` for each lesson, with no
     trailing newline. Players append it to the rules as ``SYSTEM_PROMPT + "\\n\\n" + section``.
     """
-    raise NotImplementedError
+    if not bullets:
+        return ""
+    return "\n".join([SECTION_HEADER, *(f"- {lesson}" for lesson in bullets)])
