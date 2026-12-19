@@ -20,13 +20,17 @@ Flow of ``main``:
 
 Flow of ``run_reflect`` (returns the exit code):
 
-1. Load each path with ``load_trajectory``. A path that cannot be read or parsed, or
-   whose records are not ``digest.is_complete``, is skipped with a warning on ``err``
-   that names the path. No usable path: message on ``err``, return 1, reviewer never
-   called, file untouched.
+1. Load each path with ``load_trajectory``. A path that cannot be read or parsed is
+   skipped with a warning on ``err`` that names the path. game.py appends to its log, so
+   one file can hold several games: the records are split by ``game_id`` (in order of
+   first appearance) and each game is digested on its own. A game whose records are not
+   ``digest.is_complete`` (e.g. quit partway) is skipped with a warning that names the
+   path. No usable game: message on ``err``, return 1, reviewer never called, file
+   untouched.
 2. ``current = lessons.load_lessons(lessons_path)`` (missing or empty file: ``[]``).
 3. ``system, user = build_review_request(current, digests)`` with
-   ``digests = [digest.build_digest(records) for each usable path]`` in argument order;
+   ``digests = [digest.build_digest(records) for each usable game]`` in argument order,
+   then file order;
    ``forbidden = union of digest.star_names(records)``.
 4. ``reply = reviewer(system, user)``; ``bullets, errors = validate_reply(reply, forbidden)``.
    On errors, call the reviewer once more with the same system prompt and ``user`` plus
@@ -194,6 +198,14 @@ def build_review_request(current: Sequence[str], digests: Sequence[str]) -> tupl
     return system, "\n\n".join(parts)
 
 
+def _split_games(records: Sequence[dict[str, Any]]) -> list[tuple[Any, list[dict[str, Any]]]]:
+    """Group records by ``game_id``, keeping file order within and across games."""
+    games: dict[Any, list[dict[str, Any]]] = {}
+    for record in records:
+        games.setdefault(record["game_id"], []).append(record)
+    return list(games.items())
+
+
 def run_reflect(
     paths: Sequence[Path],
     *,
@@ -208,17 +220,21 @@ def run_reflect(
     forbidden: set[str] = set()
     for path in paths:
         try:
-            records = load_trajectory(path)
-            if not digest.is_complete(records):
-                print(f"warning: skipping {path}: not a complete game", file=err)
-                continue
-            text, names = digest.build_digest(records), digest.star_names(records)
+            games = _split_games(load_trajectory(path))
+            usable: list[tuple[str, set[str]]] = []
+            for game_id, records in games:
+                if not digest.is_complete(records):
+                    label = f" game {game_id}" if len(games) > 1 else ""
+                    print(f"warning: skipping {path}{label}: not a complete game", file=err)
+                    continue
+                usable.append((digest.build_digest(records), digest.star_names(records)))
         # The last three: valid JSON that is not shaped like a trajectory.
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f"warning: skipping {path}: {type(exc).__name__}: {exc}", file=err)
             continue
-        digests.append(text)
-        forbidden |= names
+        for text, names in usable:
+            digests.append(text)
+            forbidden |= names
     if not digests:
         print("error: no usable trajectory", file=err)
         return 1
