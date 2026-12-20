@@ -29,7 +29,9 @@ def test_absent_usage_attributes_do_not_discard_valid_orders():
     candidates = finalize(move("A", "C", 4)).candidates
     client = FakeGemini(
         SimpleNamespace(candidates=candidates),
-        SimpleNamespace(candidates=candidates, usage_metadata=SimpleNamespace(prompt_token_count=7)),
+        SimpleNamespace(
+            candidates=candidates, usage_metadata=SimpleNamespace(prompt_token_count=7)
+        ),
     )
     player = GeminiV1Player(client=client)
 

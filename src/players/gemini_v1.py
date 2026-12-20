@@ -97,7 +97,9 @@ class GeminiV1Player:
     def _record_usage(self, usage: types.GenerateContentResponseUsageMetadata | None) -> None:
         self._usage["input_tokens"] += getattr(usage, "prompt_token_count", None) or 0
         self._usage["output_tokens"] += getattr(usage, "candidates_token_count", None) or 0
-        self._usage["cached_input_tokens"] += getattr(usage, "cached_content_token_count", None) or 0
+        self._usage["cached_input_tokens"] += (
+            getattr(usage, "cached_content_token_count", None) or 0
+        )
         self._usage["reasoning_tokens"] += getattr(usage, "thoughts_token_count", None) or 0
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
