@@ -21,14 +21,15 @@ from .gemini_common import DEFAULT_MODEL_ALIAS, resolve_model
 from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
     FINALIZE_NUDGE,
-    TOOL_SPECS,
     FinalizedTurn,
     Plan,
+    TurnMemory,
     build_system_prompt,
     build_user_message,
     prune_expired_intents,
     run_tool,
     to_gemini_tool,
+    tool_specs,
     validate_tool_rounds,
 )
 
@@ -48,8 +49,11 @@ class GeminiV1Player:
         client: Any | None = None,
         max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
         lessons: Sequence[str] | None = None,
+        memory: bool = False,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
+        self.memory = memory
+        self._memory = TurnMemory() if memory else None
         self.model = resolve_model(model)
         self.max_tool_rounds = max_tool_rounds
         self.plan = Plan()
@@ -71,8 +75,10 @@ class GeminiV1Player:
                     http_status_codes=list(RETRYABLE_HTTP_STATUS_CODES),
                 ),
             ),
-            system_instruction=build_system_prompt(self.lessons),
-            tools=[types.Tool(function_declarations=[to_gemini_tool(s) for s in TOOL_SPECS])],
+            system_instruction=build_system_prompt(self.lessons, memory=memory),
+            tools=[
+                types.Tool(function_declarations=[to_gemini_tool(s) for s in tool_specs(memory)])
+            ],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
         self._usage = {
@@ -87,6 +93,7 @@ class GeminiV1Player:
 
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         self.plan = Plan()
+        self._memory = TurnMemory() if self.memory else None
 
     def close(self) -> None:
         close = getattr(self._client, "close", None)
@@ -105,6 +112,8 @@ class GeminiV1Player:
         meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
+        if self._memory is not None:
+            meta.update(self._memory.meta())
         return meta
 
     def _record_usage(self, usage: types.GenerateContentResponseUsageMetadata | None) -> None:
@@ -119,7 +128,7 @@ class GeminiV1Player:
         self._usage_before_turn = self.usage_stats()
         self.plan = prune_expired_intents(self.plan, obs.turn)
         try:
-            return self._play_turn(obs)
+            orders = self._play_turn(obs)
         except (
             errors.APIError,
             httpx.HTTPError,
@@ -132,10 +141,13 @@ class GeminiV1Player:
         ) as exc:
             self._usage["errors"] += 1
             logger.warning("Gemini turn %s failed: %s", obs.turn, exc)
-            return []
+            orders = []
+        if self._memory is not None:
+            self._memory.record(obs, orders)
+        return orders
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
-        message = build_user_message(obs, self.plan)
+        message = build_user_message(obs, self.plan, self._memory)
         contents = [types.Content(role="user", parts=[types.Part(text=message)])]
         nudged = False
         for round_number in range(1, self.max_tool_rounds + 1):
@@ -160,7 +172,9 @@ class GeminiV1Player:
                     continue
                 if not call.name or not isinstance(call.args, dict):
                     raise ValueError("Invalid Gemini function call")
-                result = run_tool(obs, call.name, call.args, is_last_round=last)
+                result = run_tool(
+                    obs, call.name, call.args, is_last_round=last, memory=self._memory
+                )
                 if isinstance(result, FinalizedTurn):
                     if result.orders is None:
                         raise ValueError("Invalid finalize_turn orders")
