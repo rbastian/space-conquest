@@ -48,7 +48,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 from google import genai
@@ -201,10 +201,21 @@ def system_text(request: dict[str, Any]) -> str:
     return texts(types.Content.model_validate(instruction))
 
 
-def declarations(request: dict[str, Any]) -> list[types.FunctionDeclaration]:
+class DeclaredTool(Protocol):
+    """The v1 player always fills these optional Gemini SDK fields."""
+
+    name: str
+    parameters_json_schema: dict[str, Any]
+
+
+def declarations(request: dict[str, Any]) -> list[DeclaredTool]:
     config = types.GenerateContentConfig.model_validate(request["config"])
     tools: Any = config.tools or []
-    return [decl for tool in tools for decl in tool.function_declarations or []]
+    result = [decl for tool in tools for decl in tool.function_declarations or []]
+    for decl in result:
+        assert isinstance(decl.name, str)
+        assert isinstance(decl.parameters_json_schema, dict)
+    return result
 
 
 @pytest.fixture

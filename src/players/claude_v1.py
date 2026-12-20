@@ -21,11 +21,13 @@ from .llm_v1_common import (
     TOOL_SPECS,
     FinalizedTurn,
     Plan,
+    TurnMemory,
     build_system_prompt,
     build_user_message,
     prune_expired_intents,
     run_tool,
     to_anthropic_tool,
+    tool_specs,
     validate_tool_rounds,
 )
 from .llm_v1_common import MAX_TOOL_ROUNDS as MAX_TOOL_ROUNDS
@@ -86,15 +88,19 @@ class ClaudeV1Player:
         client: Any | None = None,
         max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
         lessons: Sequence[str] | None = None,
+        memory: bool = False,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
+        self.memory = memory
+        self._memory = TurnMemory() if memory else None
 
         self.model: str = resolve_model(model)
         self.max_tool_rounds: int = max_tool_rounds
         self.plan: Plan = Plan()
         self.lessons: list[str] | None = None if lessons is None else list(lessons)
+        self._tools = [to_anthropic_tool(spec) for spec in tool_specs(memory)]
         self._system_blocks: list[dict[str, Any]] = [
-            {**SYSTEM_BLOCKS[0], "text": build_system_prompt(self.lessons)}
+            {**SYSTEM_BLOCKS[0], "text": build_system_prompt(self.lessons, memory=memory)}
         ]
 
         if client is None:
@@ -117,9 +123,10 @@ class ClaudeV1Player:
         self._usage_before_turn = self.usage_stats()
 
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
-        """Clear persistent strategic Plan for a fresh match."""
+        """Clear the Plan and rolling memory for a fresh match."""
         _ = (player_id, seed)
         self.plan = Plan()
+        self._memory = TurnMemory() if self.memory else None
 
     def usage_stats(self) -> dict[str, int]:
         """Return cumulative API call, error, and token telemetry across all tool rounds."""
@@ -142,6 +149,8 @@ class ClaudeV1Player:
         meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
+        if self._memory is not None:
+            meta.update(self._memory.meta())
         return meta
 
     def _record_usage(self, usage_obj: Any) -> None:
@@ -158,7 +167,13 @@ class ClaudeV1Player:
         """Execute up to `max_tool_rounds` of tactical tool use and return legal turn orders."""
         self._usage_before_turn = self.usage_stats()
         self.plan = prune_expired_intents(self.plan, obs.turn)
-        user_content = build_user_message(obs, self.plan)
+        orders = self._play_turn(obs)
+        if self._memory is not None:
+            self._memory.record(obs, orders)
+        return orders
+
+    def _play_turn(self, obs: PlayerObservation) -> list[Order]:
+        user_content = build_user_message(obs, self.plan, self._memory)
 
         messages: list[dict[str, Any]] = [{"role": "user", "content": user_content}]
 
@@ -173,7 +188,7 @@ class ClaudeV1Player:
                     max_tokens=DEFAULT_MAX_TOKENS,
                     system=self._system_blocks,
                     messages=messages.copy(),
-                    tools=TOOLS,
+                    tools=self._tools,
                     tool_choice={"type": "auto"},
                 )
             except anthropic.APIError as exc:
@@ -214,7 +229,9 @@ class ClaudeV1Player:
                 tool_name = _block_attr(block, "name")
                 payload = _block_attr(block, "input")
 
-                result = run_tool(obs, tool_name, payload, is_last_round=is_last_round)
+                result = run_tool(
+                    obs, tool_name, payload, is_last_round=is_last_round, memory=self._memory
+                )
                 if isinstance(result, FinalizedTurn):
                     if result.orders is None:
                         self._errors += 1

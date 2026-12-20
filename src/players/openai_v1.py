@@ -18,20 +18,20 @@ from ..models.order import Order
 from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
     FINALIZE_NUDGE,
-    TOOL_SPECS,
     FinalizedTurn,
     Plan,
+    TurnMemory,
     build_system_prompt,
     build_user_message,
     prune_expired_intents,
     run_tool,
     to_openai_tool,
+    tool_specs,
     validate_tool_rounds,
 )
 from .openai_common import DEFAULT_MODEL_ALIAS, resolve_model
 
 logger = logging.getLogger(__name__)
-TOOLS = [cast(FunctionToolParam, {**to_openai_tool(spec), "strict": False}) for spec in TOOL_SPECS]
 
 
 class OpenAIV1Player:
@@ -43,13 +43,20 @@ class OpenAIV1Player:
         client: Any | None = None,
         max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
         lessons: Sequence[str] | None = None,
+        memory: bool = False,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
+        self.memory = memory
+        self._memory = TurnMemory() if memory else None
         self.model = resolve_model(model)
         self.max_tool_rounds = max_tool_rounds
         self.plan = Plan()
         self.lessons: list[str] | None = None if lessons is None else list(lessons)
-        self._instructions = build_system_prompt(self.lessons)
+        self._tools = [
+            cast(FunctionToolParam, {**to_openai_tool(spec), "strict": False})
+            for spec in tool_specs(memory)
+        ]
+        self._instructions = build_system_prompt(self.lessons, memory=memory)
         self._owns_client = client is None
         if client is None:
             api_key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -70,6 +77,7 @@ class OpenAIV1Player:
 
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         self.plan = Plan()
+        self._memory = TurnMemory() if self.memory else None
 
     def close(self) -> None:
         close = getattr(self._client, "close", None)
@@ -88,6 +96,8 @@ class OpenAIV1Player:
         meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
+        if self._memory is not None:
+            meta.update(self._memory.meta())
         return meta
 
     def _record_usage(self, usage: ResponseUsage | None) -> None:
@@ -104,7 +114,7 @@ class OpenAIV1Player:
         self._usage_before_turn = self.usage_stats()
         self.plan = prune_expired_intents(self.plan, obs.turn)
         try:
-            return self._play_turn(obs)
+            orders = self._play_turn(obs)
         except (
             openai.OpenAIError,
             ValueError,
@@ -115,12 +125,15 @@ class OpenAIV1Player:
         ) as exc:
             self._usage["errors"] += 1
             logger.warning("OpenAI turn %s failed: %s", obs.turn, exc)
-            return []
+            orders = []
+        if self._memory is not None:
+            self._memory.record(obs, orders)
+        return orders
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
         previous_id = None
         inputs: ResponseInputParam = [
-            {"role": "user", "content": build_user_message(obs, self.plan)}
+            {"role": "user", "content": build_user_message(obs, self.plan, self._memory)}
         ]
         nudged = False
         for round_number in range(1, self.max_tool_rounds + 1):
@@ -129,7 +142,7 @@ class OpenAIV1Player:
             response: Response = self._client.responses.create(
                 model=self.model,
                 instructions=self._instructions,
-                tools=TOOLS,
+                tools=self._tools,
                 input=inputs,
                 previous_response_id=previous_id,
             )
@@ -148,7 +161,7 @@ class OpenAIV1Player:
                 if not item.call_id or not item.name or item.status not in (None, "completed"):
                     raise ValueError("Invalid function call")
                 payload = json.loads(item.arguments)
-                result = run_tool(obs, item.name, payload, is_last_round=last)
+                result = run_tool(obs, item.name, payload, is_last_round=last, memory=self._memory)
                 if isinstance(result, FinalizedTurn):
                     if result.orders is None:
                         raise ValueError("Invalid finalize_turn orders")
