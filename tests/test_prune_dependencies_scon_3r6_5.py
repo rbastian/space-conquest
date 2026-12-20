@@ -125,7 +125,22 @@ def test_ac2_uvicorn_keeps_the_standard_extra():
 
 
 def test_ac3_lock_holds_no_removed_package():
-    assert sorted(name for name in _locked_packages() if REMOVED.fullmatch(name)) == []
+    packages = _locked_packages()
+    offenders = {name for name in packages if REMOVED.fullmatch(name)}
+
+    # scon-h19: google-genai itself requires tenacity. Allow it only on that account.
+    # (`_locked_packages` keeps one entry per name, so read every locked entry here.)
+    dependents = set()
+    for package in _toml("uv.lock")["package"]:
+        groups = [package.get("dependencies", [])]
+        groups += package.get("optional-dependencies", {}).values()
+        groups += package.get("dev-dependencies", {}).values()
+        if any(d["name"] == "tenacity" for group in groups for d in group):
+            dependents.add(package["name"])
+    if dependents == {"google-genai"}:
+        offenders.discard("tenacity")
+
+    assert sorted(offenders) == []
 
 
 def test_ac3_lock_is_up_to_date_with_pyproject():
