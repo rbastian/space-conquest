@@ -1,0 +1,166 @@
+"""Tactical Gemini opponent using the Developer API and shared v1 tools."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from collections.abc import Sequence
+from dataclasses import asdict
+from typing import Any
+
+from google import genai
+from google.genai import errors, types
+
+from ..env.observation import PlayerObservation
+from ..learn.lessons import lessons_hash
+from ..models.order import Order
+from .gemini_common import DEFAULT_MODEL_ALIAS, resolve_model
+from .llm_v1_common import (
+    DEFAULT_TOOL_ROUNDS,
+    FINALIZE_NUDGE,
+    TOOL_SPECS,
+    FinalizedTurn,
+    Plan,
+    build_system_prompt,
+    build_user_message,
+    prune_expired_intents,
+    run_tool,
+    to_gemini_tool,
+    validate_tool_rounds,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class GeminiV1Player:
+    """Keep a plan across turns and a Gemini conversation within each turn."""
+
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL_ALIAS,
+        client: Any | None = None,
+        max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
+        lessons: Sequence[str] | None = None,
+    ) -> None:
+        validate_tool_rounds(max_tool_rounds)
+        self.model = resolve_model(model)
+        self.max_tool_rounds = max_tool_rounds
+        self.plan = Plan()
+        self.lessons = None if lessons is None else list(lessons)
+        self._owns_client = client is None
+        if client is None:
+            api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+            if not api_key:
+                raise ValueError("GEMINI_API_KEY must be set and non-empty.")
+            client = genai.Client(api_key=api_key, vertexai=False)
+        self._client = client
+        self._config = types.GenerateContentConfig(
+            # Override GOOGLE_GEMINI_BASE_URL so the key stays on the Developer API.
+            http_options=types.HttpOptions(base_url="https://generativelanguage.googleapis.com/"),
+            system_instruction=build_system_prompt(self.lessons),
+            tools=[types.Tool(function_declarations=[to_gemini_tool(s) for s in TOOL_SPECS])],
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        )
+        self._usage = {
+            "calls": 0,
+            "errors": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "reasoning_tokens": 0,
+        }
+        self._usage_before_turn = self.usage_stats()
+
+    def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
+        self.plan = Plan()
+
+    def close(self) -> None:
+        close = getattr(self._client, "close", None)
+        if self._owns_client and callable(close):
+            close()
+
+    def usage_stats(self) -> dict[str, int]:
+        return self._usage.copy()
+
+    def last_turn_meta(self) -> dict[str, Any]:
+        tokens = {
+            key: total - self._usage_before_turn[key]
+            for key, total in self._usage.items()
+            if key.endswith("_tokens")
+        }
+        meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
+        if self.lessons is not None:
+            meta["lessons_hash"] = lessons_hash(self.lessons)
+        return meta
+
+    def _record_usage(self, usage: types.GenerateContentResponseUsageMetadata | None) -> None:
+        self._usage["input_tokens"] += getattr(usage, "prompt_token_count", None) or 0
+        self._usage["output_tokens"] += getattr(usage, "candidates_token_count", None) or 0
+        self._usage["cached_input_tokens"] += getattr(usage, "cached_content_token_count", None) or 0
+        self._usage["reasoning_tokens"] += getattr(usage, "thoughts_token_count", None) or 0
+
+    def get_orders(self, obs: PlayerObservation) -> list[Order]:
+        self._usage_before_turn = self.usage_stats()
+        self.plan = prune_expired_intents(self.plan, obs.turn)
+        try:
+            return self._play_turn(obs)
+        except (
+            errors.APIError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            RecursionError,
+        ) as exc:
+            self._usage["errors"] += 1
+            logger.warning("Gemini turn %s failed: %s", obs.turn, exc)
+            return []
+
+    def _play_turn(self, obs: PlayerObservation) -> list[Order]:
+        message = build_user_message(obs, self.plan)
+        contents = [types.Content(role="user", parts=[types.Part(text=message)])]
+        nudged = False
+        for round_number in range(1, self.max_tool_rounds + 1):
+            last = round_number == self.max_tool_rounds
+            self._usage["calls"] += 1
+            response: types.GenerateContentResponse = self._client.models.generate_content(
+                model=self.model, contents=contents, config=self._config
+            )
+            self._record_usage(getattr(response, "usage_metadata", None))
+            if not isinstance(response.candidates, list) or not response.candidates:
+                raise ValueError("Missing Gemini candidates")
+            content = response.candidates[0].content
+            if content is None or not isinstance(content.parts, list) or not content.parts:
+                raise ValueError("Missing Gemini content parts")
+
+            # Replay the complete model turn, including thought signatures on any part.
+            contents.append(content)
+            replies: list[types.Part] = []
+            for part in content.parts:
+                call = part.function_call
+                if call is None:
+                    continue
+                if not call.name or not isinstance(call.args, dict):
+                    raise ValueError("Invalid Gemini function call")
+                result = run_tool(obs, call.name, call.args, is_last_round=last)
+                if isinstance(result, FinalizedTurn):
+                    if result.orders is None:
+                        raise ValueError("Invalid finalize_turn orders")
+                    if result.plan is not None:
+                        self.plan = result.plan
+                    return result.orders
+
+                answer = types.FunctionResponse(
+                    name=call.name, id=call.id, response=json.loads(result.content)
+                )
+                replies.append(types.Part(function_response=answer))
+
+            if not replies:
+                if nudged or last:
+                    raise ValueError("No function call after nudge or on last round")
+                nudged = True
+                replies.append(types.Part(text=FINALIZE_NUDGE))
+            contents.append(types.Content(role="user", parts=replies))
+
+        raise ValueError(f"Exhausted {self.max_tool_rounds} rounds without finalize_turn")
