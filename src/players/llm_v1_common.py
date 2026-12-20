@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections import deque
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from ..env.observation import ObservedStar, PlayerObservation, observation_to_dict
@@ -27,10 +28,16 @@ MAX_TOOL_ROUNDS = 5
 FINALIZE_NUDGE = "Please call finalize_turn now with your orders."
 
 
-def build_system_prompt(lessons: Sequence[str] | None) -> str:
+def build_system_prompt(lessons: Sequence[str] | None, *, memory: bool = False) -> str:
     """Return ``SYSTEM_PROMPT``, followed by the lessons section when there are lessons."""
     section = format_lessons_section(lessons or [])
-    return f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
+    prompt = f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
+    if memory:
+        prompt += (
+            "\n\nMemory contains past observations, orders and your notes, which you can "
+            "rewrite each turn with the optional notes field in finalize_turn."
+        )
+    return prompt
 
 
 def validate_tool_rounds(max_tool_rounds: int) -> None:
@@ -212,6 +219,75 @@ FINALIZE_TURN_SPEC = ToolSpec(
 TOOL_SPECS = (FIND_ROUTE_SPEC, SIMULATE_COMBAT_SPEC, FINALIZE_TURN_SPEC)
 
 
+LOG_CAP = 16_000
+NOTES_CAP = 4_000
+
+
+def tool_specs(memory: bool) -> tuple[ToolSpec, ...]:
+    if not memory:
+        return TOOL_SPECS
+    schema = FINALIZE_TURN_SPEC.schema
+    notes = {
+        "type": "string",
+        "description": f"Replace your notes (first {NOTES_CAP} characters kept).",
+    }
+    properties = {**schema["properties"], "notes": notes}
+    final = replace(FINALIZE_TURN_SPEC, schema={**schema, "properties": properties})
+    return FIND_ROUTE_SPEC, SIMULATE_COMBAT_SPEC, final
+
+
+def _turn_entry(obs: PlayerObservation, orders: Sequence[Order]) -> str:
+    facts = []
+    for c in obs.combats_last_turn:
+        control = "changed" if c["control_before"] != c["control_after"] else "unchanged"
+        facts.append(
+            f"combat {c['star_id']} {c['attacker']} {c['attacker_ships']}->{c['attacker_survivors']}"
+            f" vs {c['defender']} {c['defender_ships']}->{c['defender_survivors']}"
+            f" winner {c['winner']} control {control}"
+        )
+    # Observed fleets are exclusively our own. No enemy transit is visible.
+    for star in obs.stars:
+        if star.owner == "opponent":
+            count = "" if star.ships is None else f" {star.ships}"
+            facts.append(f"enemy {star.id}{count}")
+    for loss in obs.hyperspace_losses_last_turn:
+        facts.append(f"hyperspace loss {loss['fleet_id']} {loss['ships']}")
+    for r in obs.rebellions_last_turn:
+        facts.append(
+            f"rebellion {r['star']} garrison {r['garrison_before']} vs {r['rebel_ships']} {r['outcome']}"
+        )
+    moves = ", ".join(f"{o.from_star}->{o.to_star} {o.ships}" for o in orders)
+    facts.append(f"orders {moves or 'none'}")
+    return f"Turn {obs.turn}: " + "; ".join(facts)
+
+
+@dataclass
+class TurnMemory:
+    """Keep complete turns and the exact log used in the last request."""
+
+    notes: str = ""
+    _entries: deque[tuple[int, str]] = field(default_factory=deque)
+    _marker: str = ""
+    _sent_log: str = ""
+
+    def record(self, obs: PlayerObservation, orders: Sequence[Order]) -> None:
+        self._entries.append((obs.turn, _turn_entry(obs, orders)))
+
+    def section(self) -> str:
+        while True:
+            lines = [self._marker] if self._marker else []
+            lines.extend(entry for _, entry in self._entries)
+            self._sent_log = "\n".join(lines)
+            if len(self._sent_log) <= LOG_CAP:
+                break
+            turn, _ = self._entries.popleft()
+            self._marker = f"[turns 1-{turn} omitted]"
+        return f"\n\nMemory:\nEvent log:\n{self._sent_log}\nNotes:\n{self.notes}"
+
+    def meta(self) -> dict[str, str]:
+        return {"memory_event_log": self._sent_log, "memory_notes": self.notes}
+
+
 @dataclass
 class Intent:
     """Bounded-horizon tactical intent stored in a persistent Plan."""
@@ -333,14 +409,15 @@ def prune_expired_intents(plan: Plan, current_turn: int) -> Plan:
     )
 
 
-def build_user_message(obs: PlayerObservation, plan: Plan) -> str:
+def build_user_message(obs: PlayerObservation, plan: Plan, memory: TurnMemory | None = None) -> str:
     summary = compute_tactical_summary(obs)
     plan_json = json.dumps(asdict(plan), separators=(",", ":"))
     summary_json = json.dumps(summary, separators=(",", ":"))
     obs_json = json.dumps(observation_to_dict(obs), separators=(",", ":"))
-    return (
+    message = (
         f"Prior Plan:\n{plan_json}\n\nTactical Summary:\n{summary_json}\n\nObservation:\n{obs_json}"
     )
+    return message if memory is None else message + memory.section()
 
 
 def _run_find_route(obs: PlayerObservation, payload: Any) -> tuple[str, bool]:
@@ -401,7 +478,12 @@ class FinalizedTurn:
 
 
 def run_tool(
-    obs: PlayerObservation, name: str, payload: Any, *, is_last_round: bool
+    obs: PlayerObservation,
+    name: str,
+    payload: Any,
+    *,
+    is_last_round: bool,
+    memory: TurnMemory | None = None,
 ) -> ToolResult | FinalizedTurn:
     """Return feedback for another round or the turn's final orders and plan."""
     if name == FIND_ROUTE_SPEC.name:
@@ -427,6 +509,13 @@ def run_tool(
         hard_errors = [m for m in order_issues if is_hard_order_error(m)] + plan_errors
         warnings = [m for m in order_issues if not is_hard_order_error(m)]
 
+    notes = None
+    if memory is not None and isinstance(payload, dict) and "notes" in payload:
+        if isinstance(payload["notes"], str):
+            notes = payload["notes"][:NOTES_CAP]
+        else:
+            warnings.append("Ignoring non-string notes, keeping previous notes.")
+
     if hard_errors and not is_last_round:
         return ToolResult(
             json.dumps({"status": "rejected", "errors": hard_errors, "warnings": warnings}),
@@ -436,4 +525,7 @@ def run_tool(
     # On the last round, salvage legal orders and any parseable plan.
     if not isinstance(raw_orders, list):
         return FinalizedTurn(None, None)
-    return FinalizedTurn(_sanitize_orders(raw_orders, obs), parsed_plan)
+    orders = _sanitize_orders(raw_orders, obs)
+    if memory is not None and notes is not None:
+        memory.notes = notes
+    return FinalizedTurn(orders, parsed_plan)
