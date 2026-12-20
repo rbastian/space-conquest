@@ -3,11 +3,24 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx2
 from google import genai
 
 from src.players.gemini_v1 import GeminiV1Player
 from tests.test_claude_v1_scon_jsn_6 import board, move, sent
-from tests.test_gemini_v1_scon_h19 import FakeGemini, finalize
+from tests.test_gemini_v1_scon_h19 import FakeGemini, finalize, route
+
+
+def test_httpx2_timeout_ends_only_the_current_turn(caplog):
+    client = FakeGemini(route(), httpx2.ReadTimeout("timed out"), finalize(move("A", "C", 4)))
+    player = GeminiV1Player(client=client)
+
+    assert player.get_orders(board()) == []
+    assert any(
+        record.levelname == "WARNING" and "timed out" in record.message for record in caplog.records
+    )
+    assert sent(player.get_orders(board(turn=4))) == [("A", "C", 4)]
+    assert player.usage_stats()["errors"] == 1
 
 
 def test_sdk_environment_cannot_redirect_the_developer_api_key(monkeypatch):
