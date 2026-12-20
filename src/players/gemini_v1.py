@@ -9,6 +9,8 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any
 
+import httpx
+import httpx2
 from google import genai
 from google.genai import errors, types
 
@@ -109,6 +111,8 @@ class GeminiV1Player:
             return self._play_turn(obs)
         except (
             errors.APIError,
+            httpx.HTTPError,
+            httpx2.HTTPError,
             ValueError,
             TypeError,
             AttributeError,
