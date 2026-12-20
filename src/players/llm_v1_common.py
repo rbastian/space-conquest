@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..env.observation import ObservedStar, PlayerObservation, observation_to_dict
 from ..learn.lessons import format_lessons_section
@@ -17,6 +17,9 @@ from .tactical import (
     simulate_combat,
     validate_candidate_orders,
 )
+
+if TYPE_CHECKING:
+    from google.genai.types import FunctionDeclaration
 
 MIN_TOOL_ROUNDS = 1
 DEFAULT_TOOL_ROUNDS = 3
@@ -87,6 +90,14 @@ def to_openai_tool(spec: ToolSpec) -> dict[str, Any]:
         "description": spec.description,
         "parameters": spec.schema,
     }
+
+
+def to_gemini_tool(spec: ToolSpec) -> FunctionDeclaration:
+    from google.genai.types import FunctionDeclaration
+
+    return FunctionDeclaration(
+        name=spec.name, description=spec.description, parameters_json_schema=spec.schema
+    )
 
 
 FIND_ROUTE_SPEC = ToolSpec(
