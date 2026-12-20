@@ -34,6 +34,10 @@ from .llm_v1_common import (
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_REQUEST_TIMEOUT_MS = 120_000
+DEFAULT_RETRY_ATTEMPTS = 3
+RETRYABLE_HTTP_STATUS_CODES = (408, 429, 500, 502, 503, 504)
+
 
 class GeminiV1Player:
     """Keep a plan across turns and a Gemini conversation within each turn."""
@@ -59,7 +63,14 @@ class GeminiV1Player:
         self._client = client
         self._config = types.GenerateContentConfig(
             # Override GOOGLE_GEMINI_BASE_URL so the key stays on the Developer API.
-            http_options=types.HttpOptions(base_url="https://generativelanguage.googleapis.com/"),
+            http_options=types.HttpOptions(
+                base_url="https://generativelanguage.googleapis.com/",
+                timeout=DEFAULT_REQUEST_TIMEOUT_MS,
+                retry_options=types.HttpRetryOptions(
+                    attempts=DEFAULT_RETRY_ATTEMPTS,
+                    http_status_codes=list(RETRYABLE_HTTP_STATUS_CODES),
+                ),
+            ),
             system_instruction=build_system_prompt(self.lessons),
             tools=[types.Tool(function_declarations=[to_gemini_tool(s) for s in TOOL_SPECS])],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
