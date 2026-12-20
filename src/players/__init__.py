@@ -11,11 +11,13 @@ from .registry import create_controller, is_human_spec, register_controller
 if TYPE_CHECKING:
     from .claude_v0 import ClaudeV0Player
     from .claude_v1 import ClaudeV1Player, Intent, Plan
+    from .gemini_v1 import GeminiV1Player
     from .openai_v1 import OpenAIV1Player
 
 __all__ = [
     "ClaudeV0Player",
     "ClaudeV1Player",
+    "GeminiV1Player",
     "GreedyExpansionBot",
     "Intent",
     "OpenAIV1Player",
@@ -29,6 +31,10 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
+    if name == "GeminiV1Player":
+        from .gemini_v1 import GeminiV1Player
+
+        return GeminiV1Player
     if name == "OpenAIV1Player":
         from .openai_v1 import OpenAIV1Player
 

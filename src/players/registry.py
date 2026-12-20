@@ -96,7 +96,7 @@ def _build_claude_v0(spec: str, _seed: int) -> Controller:
     if spec.endswith(LESSONS_SUFFIX):
         raise ValueError(
             f"Controller spec '{spec}': claude:v0 does not support {LESSONS_SUFFIX}; "
-            "use claude:v1 or openai:v1."
+            "use claude:v1, openai:v1 or gemini:v1."
         )
     if spec == "claude:v0":
         from .claude_v0 import ClaudeV0Player
@@ -136,8 +136,21 @@ def _build_openai_v1(spec: str, _seed: int) -> Controller:
     return OpenAIV1Player(model=model, lessons=lessons)
 
 
+def _build_gemini_v1(spec: str, _seed: int) -> Controller:
+    from .gemini_v1 import GeminiV1Player
+
+    base, lessons = _split_lessons_suffix(spec)
+    if base == "gemini:v1":
+        return GeminiV1Player(lessons=lessons)
+    model = base.removeprefix("gemini:v1:")
+    if not model.strip():
+        raise _unknown_spec_error(spec)
+    return GeminiV1Player(model=model, lessons=lessons)
+
+
 register_controller("bot:passive", _build_passive)
 register_controller("bot:greedy", _build_greedy)
 register_controller("claude:v0", _build_claude_v0)
 register_controller("claude:v1", _build_claude_v1)
 register_controller("openai:v1", _build_openai_v1)
+register_controller("gemini:v1", _build_gemini_v1)
