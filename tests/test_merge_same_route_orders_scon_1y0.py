@@ -74,7 +74,7 @@ def test_ac2_execute_turn_merged_fleet_is_single_hyperspace_unit():
     assert game.fleet_counter["p1"] == 1
     assert len(game.fleets) == 1
     assert game.fleets[0].ships == 8
-    assert game.stars[0].stationed_ships["p1"] == 12
+    assert game.stars[0].stationed_ships["p1"] == 16  # 20 - 8 launched + 4 produced
 
 
 def test_ac3_distinct_routes_stay_distinct_in_first_seen_order():
