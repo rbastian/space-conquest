@@ -162,13 +162,10 @@ class GameOrchestrator:
                 observations = {pid: build_observation(self.game, pid) for pid in self.players}
 
             orders = self._collect_player_orders(observations)
-            self._execute_post_turn_logic(orders)
+            self._resolve_turn(orders)
             if not self.use_tui:
                 self.display.show_turn_comparison(self.game)
 
-            # Movement and combat determine the outcome of the submitted orders.
-            if not self.game.winner:
-                self._execute_pre_turn_logic()
             if log:
                 winner = self.game.winner
                 for pid, obs in observations.items():
@@ -269,20 +266,17 @@ class GameOrchestrator:
                 orders[pid] = []
         return orders
 
-    def _execute_post_turn_logic(self, orders: dict[str, list[Order]]):
-        """Execute post-turn game logic (order processing, production).
-
-        This runs AFTER players submit orders.
-
-        Args:
-            orders: Dictionary mapping player ID to list of orders
-        """
+    def _resolve_turn(self, orders: dict[str, list[Order]]) -> None:
+        """Resolve orders and check rebellions and victory before producing ships."""
         try:
-            self.game = self.turn_executor.execute_post_turn_logic(self.game, orders)
+            self.game = self.turn_executor.execute_phase_orders(self.game, orders)
+            self._execute_pre_turn_logic()
+            if self.game.winner is None:
+                self.game = self.turn_executor.execute_phase_production(self.game)
         except Exception as e:
             if self.use_tui:
                 raise
-            print(f"Error executing post-turn logic: {e}")
+            print(f"Error resolving turn: {e}")
             print("Game cannot continue. Exiting...")
             sys.exit(1)
 

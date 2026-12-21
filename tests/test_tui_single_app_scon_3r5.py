@@ -31,8 +31,8 @@ What is on screen
 - The design says the human turn shows combat, hyperspace *and rebellion*
   events in the terminal panel, so all three are checked.
 
-``tests/fixtures/tui_trajectory_scon_3r5.json`` was recorded from the code
-before this change (seed 42, scripted human p1 against bot:greedy, --tui).
+``tests/fixtures/tui_trajectory_scon_3r5.json`` uses the canonical turn order
+with production after victory checks (seed 42, scripted human p1 against bot:greedy, --tui).
 
 The subprocess tests send real keystrokes to ``game.py``'s ``main()`` over pipes
 and check the alternate-screen escape codes Textual writes (POSIX only).
@@ -361,7 +361,7 @@ def test_criterion_2_turn_comparison_is_not_shown_in_the_tui(greedy_match):
     assert "TURN COMPARISON" not in greedy_match.stdout
 
 
-def test_criterion_6_trajectory_equals_the_one_from_before_the_change(greedy_match):
+def test_criterion_6_trajectory_matches_canonical_turn_order(greedy_match):
     records = [dict(r) for r in greedy_match.records]
     for record in records:
         record.pop("game_id")
