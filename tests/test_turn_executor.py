@@ -485,7 +485,17 @@ def test_fleet_id_generation():
         npc_ships=2,
         stationed_ships={},
     )
-    game.stars = [star_a, star_b]
+    star_c = Star(
+        id="C",
+        name="Capella",
+        x=0,
+        y=1,
+        base_ru=2,
+        owner=None,
+        npc_ships=2,
+        stationed_ships={},
+    )
+    game.stars = [star_a, star_b, star_c]
     game.players = {
         "p1": Player(id="p1", home_star="A"),
         "p2": Player(id="p2", home_star="B"),
@@ -497,7 +507,7 @@ def test_fleet_id_generation():
     orders = {
         "p1": [
             Order(from_star="A", to_star="B", ships=3),
-            Order(from_star="A", to_star="B", ships=2),
+            Order(from_star="A", to_star="C", ships=2),
         ],
         "p2": [],
     }
