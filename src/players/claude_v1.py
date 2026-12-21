@@ -23,7 +23,7 @@ from .llm_v1_common import (
     Plan,
     TurnMemory,
     build_system_prompt,
-    build_user_message,
+    build_user_message_parts,
     prune_expired_intents,
     run_tool,
     to_anthropic_tool,
@@ -99,6 +99,7 @@ class ClaudeV1Player:
         self.plan: Plan = Plan()
         self.lessons: list[str] | None = None if lessons is None else list(lessons)
         self._tools = [to_anthropic_tool(spec) for spec in tool_specs(memory)]
+        self._tools[-1]["cache_control"] = {"type": "ephemeral"}
         self._system_blocks: list[dict[str, Any]] = [
             {**SYSTEM_BLOCKS[0], "text": build_system_prompt(self.lessons, memory=memory)}
         ]
@@ -173,7 +174,13 @@ class ClaudeV1Player:
         return orders
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
-        user_content = build_user_message(obs, self.plan, self._memory)
+        prefix, body = build_user_message_parts(obs, self.plan, self._memory)
+        user_content: str | list[dict[str, Any]] = body
+        if prefix:
+            user_content = [
+                {"type": "text", "text": prefix, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": body},
+            ]
 
         messages: list[dict[str, Any]] = [{"role": "user", "content": user_content}]
 
@@ -181,13 +188,20 @@ class ClaudeV1Player:
         for round_idx in range(self.max_tool_rounds):
             is_last_round = round_idx == self.max_tool_rounds - 1
 
+            # Mark only the outgoing copy so earlier rounds retain no breakpoint.
+            request_messages = messages.copy()
+            if round_idx > 0:
+                blocks = messages[-1]["content"].copy()
+                blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+                request_messages[-1] = {"role": "user", "content": blocks}
+
             self._calls += 1
             try:
                 response = self._client.messages.create(
                     model=self.model,
                     max_tokens=DEFAULT_MAX_TOKENS,
                     system=self._system_blocks,
-                    messages=messages.copy(),
+                    messages=request_messages,
                     tools=self._tools,
                     tool_choice={"type": "auto"},
                 )
@@ -213,7 +227,8 @@ class ClaudeV1Player:
                     messages.append(
                         {"role": "assistant", "content": _serialize_assistant_content(content)}
                     )
-                    messages.append({"role": "user", "content": FINALIZE_NUDGE})
+                    nudge = [{"type": "text", "text": FINALIZE_NUDGE}]
+                    messages.append({"role": "user", "content": nudge})
                     continue
                 self._errors += 1
                 logger.warning(

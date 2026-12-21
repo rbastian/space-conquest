@@ -146,6 +146,9 @@
        "orders",
        "plan"
       ]
+     },
+     "cache_control": {
+      "type": "ephemeral"
      }
     }
    ],
@@ -246,7 +249,10 @@
        "type": "tool_result",
        "tool_use_id": "t_unknown",
        "content": "{\"error\": \"Unknown tool 'mystery'.\"}",
-       "is_error": true
+       "is_error": true,
+       "cache_control": {
+        "type": "ephemeral"
+       }
       }
      ]
     }
@@ -379,6 +385,9 @@
        "orders",
        "plan"
       ]
+     },
+     "cache_control": {
+      "type": "ephemeral"
      }
     }
    ],
@@ -514,7 +523,10 @@
        "type": "tool_result",
        "tool_use_id": "toolu_final",
        "content": "{\"status\": \"rejected\", \"errors\": [\"ERROR: Over-committed origin star A: ordered 99 ships, only 10 available.\"], \"warnings\": []}",
-       "is_error": true
+       "is_error": true,
+       "cache_control": {
+        "type": "ephemeral"
+       }
       }
      ]
     }
@@ -647,6 +659,9 @@
        "orders",
        "plan"
       ]
+     },
+     "cache_control": {
+      "type": "ephemeral"
      }
     }
    ],
@@ -802,6 +817,9 @@
        "orders",
        "plan"
       ]
+     },
+     "cache_control": {
+      "type": "ephemeral"
      }
     }
    ],
@@ -837,7 +855,15 @@
     },
     {
      "role": "user",
-     "content": "Please call finalize_turn now with your orders."
+     "content": [
+      {
+       "type": "text",
+       "text": "Please call finalize_turn now with your orders.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
     }
    ],
    "tools": [
@@ -968,6 +994,9 @@
        "orders",
        "plan"
       ]
+     },
+     "cache_control": {
+      "type": "ephemeral"
      }
     }
    ],

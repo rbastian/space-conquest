@@ -146,6 +146,7 @@ def test_criterion_1_three_specs_convert_to_anthropic_tools(common):
     specs = [common.FIND_ROUTE_SPEC, common.SIMULATE_COMBAT_SPEC, common.FINALIZE_TURN_SPEC]
     assert list(common.TOOL_SPECS) == specs
     golden = json.loads(GOLDEN_PATH.read_text())["tool_loop"][0]["tools"]
+    assert golden[-1].pop("cache_control") == {"type": "ephemeral"}
     assert [common.to_anthropic_tool(spec) for spec in specs] == golden
 
 
