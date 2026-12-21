@@ -22,6 +22,7 @@ from src.interface.display import DisplayManager
 from src.interface.human_player import HumanPlayer
 from src.models.game import Game
 from src.models.order import Order
+from src.players.llm_v1_common import FatalProviderError
 from src.players.registry import create_controller, is_human_spec
 from src.utils.serialization import load_game, save_game
 
@@ -244,7 +245,11 @@ class GameOrchestrator:
         """
         orders = {}
         for pid, controller in self.players.items():
-            if self.tui and not isinstance(controller, ControllerAdapter):
+            if (
+                self.tui
+                and not isinstance(controller, ControllerAdapter)
+                and is_human_spec(self.controller_specs[pid])
+            ):
                 orders[pid] = self.tui.human_orders(self.game, pid)
                 continue
             try:
@@ -258,8 +263,8 @@ class GameOrchestrator:
                     orders[pid] = controller.get_orders(self.game, observations[pid])
                 else:
                     orders[pid] = controller.get_orders(self.game)
-            except KeyboardInterrupt:
-                raise  # Re-raise to be caught by outer try/except
+            except (KeyboardInterrupt, FatalProviderError):
+                raise
             except Exception as e:
                 if not self.use_tui:
                     print(f"Error getting orders from {pid}: {e}")
@@ -427,7 +432,11 @@ Examples:
         trajectory_path=args.log_trajectory,
         controller_specs={"p1": args.p1, "p2": args.p2},
     )
-    final_game = orchestrator.run()
+    try:
+        final_game = orchestrator.run()
+    except FatalProviderError as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(1)
 
     # Save if requested
     if args.save:
