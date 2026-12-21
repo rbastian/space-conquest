@@ -158,7 +158,7 @@ def test_display_methods_called_after_turn_execution(monkeypatch):
         fleet_id="p1-001", owner="p1", ships=3, origin="A", dest="B"
     )
 
-    # Mock the new pre/post turn logic methods
+    # Simulate events and victory during pre-turn logic
     turn_count = [0]
 
     def mock_execute_pre_turn_logic(game):
@@ -201,15 +201,10 @@ def test_display_methods_called_after_turn_execution(monkeypatch):
             game.turn += 1
             return game, [], [], []
 
-    def mock_execute_post_turn_logic(game, orders):
-        # Post-turn logic: Just return game
-        return game
-
     orchestrator.turn_executor.execute_pre_turn_logic = mock_execute_pre_turn_logic
-    orchestrator.turn_executor.execute_post_turn_logic = mock_execute_post_turn_logic
 
-    # Run the game (should execute two turns and exit)
     final_game = orchestrator.run()
+    assert final_game.ships_produced == {"p1": 0, "p2": 0}
 
     # Verify that the game ended with the correct winner
     assert final_game.winner == "p1", "Game should have ended with winner"
