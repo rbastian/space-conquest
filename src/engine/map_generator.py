@@ -118,10 +118,13 @@ def generate_map(seed: int, home_placement: HomePlacement = "corners") -> Game:
     elif home_placement == "random":
         corner_assignments = None
         cells = [(x, y) for x in range(GRID_X) for y in range(GRID_Y)]
-        p1_home = rng.choice(cells)
-        p2_home = rng.choice(
-            [cell for cell in cells if chebyshev_distance(*p1_home, *cell) >= RANDOM_HOME_MIN_DISTANCE]
-        )
+        valid_pairs = [
+            (a, b)
+            for a in cells
+            for b in cells
+            if chebyshev_distance(*a, *b) >= RANDOM_HOME_MIN_DISTANCE
+        ]
+        p1_home, p2_home = rng.choice(valid_pairs)
     else:
         raise ValueError(f"Invalid home_placement: {home_placement!r}")
     occupied_cells.update((p1_home, p2_home))

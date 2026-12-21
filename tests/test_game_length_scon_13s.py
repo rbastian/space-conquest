@@ -125,6 +125,28 @@ def _step_turns(records: list[dict[str, Any]]) -> list[int]:
 
 
 @pytest.fixture(autouse=True)
+def _logged_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The logged game was played on the map made before scon-50e.
+
+    Random homes used to be two draws (P1 from all cells, then P2 from the cells at
+    least 6 away). Now they are one draw from all valid pairs. Replay the old two
+    draws so seed 11 gives the logged map; the rest of the draws are unchanged.
+    """
+    from src.engine import map_generator
+
+    class LegacyHomesRNG(map_generator.GameRNG):
+        def choice(self, seq):
+            if not (seq and isinstance(seq[0][0], tuple)):
+                return super().choice(seq)
+            cells = list(dict.fromkeys(a for a, _ in seq))
+            p1 = super().choice(cells)
+            valid = set(seq)
+            return p1, super().choice([c for c in cells if (p1, c) in valid])
+
+    monkeypatch.setattr(map_generator, "GameRNG", LegacyHomesRNG)
+
+
+@pytest.fixture(autouse=True)
 def _logged_dice(monkeypatch: pytest.MonkeyPatch) -> None:
     """The logged game was rolled on one shared stream; give both seats that stream (scon-ar5)."""
     post_init = Game.__post_init__

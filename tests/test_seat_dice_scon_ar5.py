@@ -154,7 +154,8 @@ def _clone(rng):
 # Criterion 1: map generation is unchanged
 # --------------------------------------------------------------------------
 
-# SHA-256 of the stars and home stars, taken before this change.
+# SHA-256 of the stars and home stars. Random entries re-pinned for scon-50e
+# (pair-uniform home draw); corners entries are the originals.
 MAP_DIGESTS = {
     ("corners", 0): "40c2d54a09ea0342119e3e008728cd53d7e9d6d8bbb1307c447a1d3c90219353",
     ("corners", 1): "f4348692492c3c1e66130c932a38f1fbbccb38a5d49e435cb3648fc822733c7f",
@@ -162,12 +163,12 @@ MAP_DIGESTS = {
     ("corners", 42): "4c6d4364bc75ba138cad63118b400a44f044200530f7a9e68c2542006f25de54",
     ("corners", 99): "7158a84e65c014d382b53d681e6aeb13f3c1d833eaa09eb0f82292d98dd20afe",
     ("corners", 12345): "38c129b6e1234963c2ad770db10307908d25ac34846caf53d9386315ca66f9d2",
-    ("random", 0): "ed4f71f8c0c549c336d7ac4b264d46e12516840b5fd02ccc0d50e7e5f59f955b",
-    ("random", 1): "932b8b14394facf81abcd3f59b4f20e7d7ae68ae8ea3cbd573c9ded126e8e507",
-    ("random", 7): "302223cf2a6012b766563b9fb86ac7079fc7ecf73ef28e357174306cf35a1496",
-    ("random", 42): "f0c6d430922f27f608fe7ff1e22c0723599f2ff0665093d3644b76513336bdc6",
-    ("random", 99): "619b1f8383295a3db8dbd7c3bf9c052f5df0336d308223d3dcaf2bde8614df4a",
-    ("random", 12345): "5413a23c04a51445380b985c59eecb34e051bf73c97949f8938cc7a0451a74c9",
+    ("random", 0): "cd93e34bf2ccb604455b007a27e4f40240acb7b44755fab3f0f8a1eb6020e8f7",
+    ("random", 1): "d3c1d5319d21e8b1b437f8235623ba456406289df5a3b15a4b2c884aa342180f",
+    ("random", 7): "9716a595837ad675d1436c5f79958947a9a00a1164f6387c2a70bed6971ec0bc",
+    ("random", 42): "55ade535171b8334d7bc543fdb14992e5254b8c576136602dc18d3d12d89ca72",
+    ("random", 99): "0e306ca3dee5ef53b980a3a58af52a8d9300a95bfe53fa4f4d794b00bb306e5c",
+    ("random", 12345): "67169a3dd0d10cf978ef7b5a3c57600604860b706ba90686ab409fd1360ffedd",
 }
 
 
