@@ -19,7 +19,7 @@ individual phases without affecting others.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..models.fleet import Fleet
 from ..models.game import Game
@@ -566,7 +566,8 @@ class TurnExecutor:
 
         Uses hybrid validation approach:
         1. Check for over-commitment first (strict - rejects entire set)
-        2. Process individual orders leniently (skip invalid, execute valid)
+        2. Skip invalid orders and merge valid orders by route
+        3. Launch one fleet per route in first-seen order
 
         Args:
             game: Current game state
@@ -585,17 +586,28 @@ class TurnExecutor:
             errors.append(over_commitment_error)
             return errors  # Reject entire order set
 
-        # Step 2: Execute individual orders (lenient)
+        merged: dict[tuple[str, str], Order] = {}
         for i, order in enumerate(orders):
             try:
                 self._validate_single_order(game, player_id, order, star_dict)
-                self._execute_order(game, player_id, order, star_dict)
             except ValueError as e:
                 errors.append(
                     f"Order {i} ({order.from_star} -> {order.to_star}, "
                     f"{order.ships} ships): {str(e)}"
                 )
-                # Continue to next order (skip this one)
+                continue
+
+            route = (order.from_star, order.to_star)
+            if route not in merged:
+                merged[route] = replace(order)  # Keep submitted orders unchanged.
+            else:
+                combined = merged[route]
+                combined.ships += order.ships
+                if combined.rationale is None:
+                    combined.rationale = order.rationale
+
+        for order in merged.values():
+            self._execute_order(game, player_id, order, star_dict)
 
         return errors
 
