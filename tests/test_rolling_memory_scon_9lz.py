@@ -12,8 +12,8 @@ Players (``ClaudeV1Player``, ``OpenAIV1Player``, ``GeminiV1Player``):
 - Constructor keyword ``memory: bool = False`` and public attribute ``memory: bool``.
 - With memory on, the user message of every turn is exactly the stateless message
   (``llm_v1_common.build_user_message(obs, plan)`` with the pruned prior Plan) followed
-  by a ``Memory:`` section holding the rendered event log, then the notes. The section
-  is present from turn 1 (empty log, empty notes).
+  preceded (scon-4kl reorder) by a ``Memory:`` section holding the rendered event log,
+  then the notes. The section is present from turn 1 (empty log, empty notes).
 - ``last_turn_meta()`` adds ``memory_event_log`` (a ``str``: exactly the event-log text
   sent in that turn's message, ``""`` allowed when there is nothing yet) and
   ``memory_notes`` (a ``str``: the notes stored after that turn's ``finalize_turn``,
@@ -135,7 +135,10 @@ class Seat:
 
     def user_message(self, request: dict[str, Any]) -> str:
         if self.name == "claude":
-            return cl.user_text(request)
+            content = request["messages"][0]["content"]
+            if isinstance(content, str):
+                return content
+            return "".join(block["text"] for block in content)
         if self.name == "openai":
             return oa.user_texts(request)[0]
         return ge.texts(ge.contents(request)[0])
@@ -262,8 +265,9 @@ def at(text: str, number: int) -> int:
 
 
 def memory_part(message: str) -> str:
-    assert "Memory:" in message
-    return message.split("Memory:", 1)[1]
+    head = message.split("Prior Plan:", 1)[0]  # scon-4kl: memory now comes first
+    assert head.startswith("Memory:")
+    return head.split("Memory:", 1)[1]
 
 
 def play_rich(seat: Seat, turns: int, **kwargs: Any) -> str:
@@ -429,14 +433,14 @@ def test_memory_on_message_is_stateless_message_plus_memory_section(seat):
     obs = rich_obs(1)
     stateless = common.build_user_message(obs, common.prune_expired_intents(player.plan, 1))
     _, message = seat.turn(obs, finalize_payload(order(1), notes="NOTES-ONE"))
-    assert message.startswith(stateless)
-    assert message[len(stateless) :].lstrip().startswith("Memory:")
+    assert message.endswith(stateless)
+    assert message.startswith("Memory:")
     assert "NOTES-ONE" not in message  # nothing was written yet on turn 1
     obs2 = rich_obs(2)
     stateless2 = common.build_user_message(obs2, common.prune_expired_intents(player.plan, 2))
     _, message2 = seat.turn(obs2)
-    assert message2.startswith(stateless2)
-    section = memory_part(message2[len(stateless2) :])
+    assert message2.endswith(stateless2)
+    section = memory_part(message2)
     log = player.last_turn_meta()["memory_event_log"]
     assert log and section.index(log) < section.index("NOTES-ONE")
 
@@ -668,8 +672,8 @@ def test_criterion_7_reset_clears_event_log_and_notes(seat):
     obs = rich_obs(1)
     stateless = common.build_user_message(obs, common.prune_expired_intents(seat.player.plan, 1))
     _, message = seat.turn(obs)
-    assert message.startswith(stateless)
-    section = memory_part(message[len(stateless) :])
+    assert message.endswith(stateless)
+    section = memory_part(message)
     assert "OLD-NOTES" not in section
     for t in (1, 2, 3, 4):
         assert not has(section, 20000 + t) and not has(section, 5000 + t)
