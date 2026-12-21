@@ -220,6 +220,7 @@ TOOL_SPECS = (FIND_ROUTE_SPEC, SIMULATE_COMBAT_SPEC, FINALIZE_TURN_SPEC)
 
 
 LOG_CAP = 16_000
+LOG_TRIM_TARGET = 12_000
 NOTES_CAP = 4_000
 
 
@@ -274,15 +275,23 @@ class TurnMemory:
         self._entries.append((obs.turn, _turn_entry(obs, orders)))
 
     def section(self) -> str:
+        return "".join(self.section_parts())
+
+    def section_parts(self) -> tuple[str, str]:
+        """Split off a cacheable prefix only when there are past events."""
+        limit = LOG_CAP
         while True:
             lines = [self._marker] if self._marker else []
             lines.extend(entry for _, entry in self._entries)
             self._sent_log = "\n".join(lines)
-            if len(self._sent_log) <= LOG_CAP:
+            if len(self._sent_log) <= limit:
                 break
             turn, _ = self._entries.popleft()
             self._marker = f"[turns 1-{turn} omitted]"
-        return f"\n\nMemory:\nEvent log:\n{self._sent_log}\nNotes:\n{self.notes}"
+            limit = LOG_TRIM_TARGET if len(self._entries) > 1 else LOG_CAP
+        prefix = f"Memory:\nEvent log:\n{self._sent_log}"
+        notes = f"\nNotes:\n{self.notes}"
+        return (prefix, notes) if self._sent_log else ("", prefix + notes)
 
     def meta(self) -> dict[str, str]:
         return {"memory_event_log": self._sent_log, "memory_notes": self.notes}
@@ -410,6 +419,13 @@ def prune_expired_intents(plan: Plan, current_turn: int) -> Plan:
 
 
 def build_user_message(obs: PlayerObservation, plan: Plan, memory: TurnMemory | None = None) -> str:
+    return "".join(build_user_message_parts(obs, plan, memory))
+
+
+def build_user_message_parts(
+    obs: PlayerObservation, plan: Plan, memory: TurnMemory | None
+) -> tuple[str, str]:
+    """Return the stable event log prefix and the turn-specific body."""
     summary = compute_tactical_summary(obs)
     plan_json = json.dumps(asdict(plan), separators=(",", ":"))
     summary_json = json.dumps(summary, separators=(",", ":"))
@@ -417,7 +433,10 @@ def build_user_message(obs: PlayerObservation, plan: Plan, memory: TurnMemory | 
     message = (
         f"Prior Plan:\n{plan_json}\n\nTactical Summary:\n{summary_json}\n\nObservation:\n{obs_json}"
     )
-    return message if memory is None else message + memory.section()
+    if memory is None:
+        return "", message
+    prefix, body = memory.section_parts()
+    return prefix, f"{body}\n\n{message}"
 
 
 def _run_find_route(obs: PlayerObservation, payload: Any) -> tuple[str, bool]:
