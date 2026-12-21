@@ -150,17 +150,17 @@ def test_ac2_emptied_backline_star_is_below_base_ru_at_rebellion_and_rebels(use_
     orig_reb = ex.execute_phase_rebellions
     orig_prod = ex.execute_phase_production
 
-    def reb(g):
-        if "at_rebellion" not in seen and g.turn >= 1 and p1.controller.calls >= 1:
-            c = next(s for s in g.stars if s.id == "C")
+    def reb(game):
+        if "at_rebellion" not in seen and game.turn >= 1 and p1.controller.calls >= 1:
+            c = next(s for s in game.stars if s.id == "C")
             seen["at_rebellion"] = c.stationed_ships.get("p1", 0)
-        return orig_reb(g)
+        return orig_reb(game)
 
-    def prod(g):
+    def prod(game):
         if "after_turn" not in seen and p1.controller.calls >= 1:
-            c = next(s for s in g.stars if s.id == "C")
+            c = next(s for s in game.stars if s.id == "C")
             seen["after_turn"] = (c.owner, c.stationed_ships.get("p1", 0))
-        return orig_prod(g)
+        return orig_prod(game)
 
     ex.execute_phase_rebellions = reb
     ex.execute_phase_production = prod
@@ -186,7 +186,7 @@ def test_ac3_home_capture_skips_production(use_tui, capsys):
     orch = GameOrchestrator(game, p1, p2, use_tui=use_tui)
     prod_calls = []
     orig = orch.turn_executor.execute_phase_production
-    orch.turn_executor.execute_phase_production = lambda g: (prod_calls.append(1), orig(g))[1]
+    orch.turn_executor.execute_phase_production = lambda game: (prod_calls.append(1), orig(game))[1]
     final = orch.run()
     assert final.winner == "p1"
     assert prod_calls == []
