@@ -72,8 +72,8 @@ def build(**kwargs: Any) -> tuple[ClaudeV1Player, Any]:
     return ClaudeV1Player(client=client, **kwargs), client
 
 
-def finalize_msg(notes: str | None = None) -> Any:
-    payload: dict[str, Any] = {"orders": [mem.order(1)], "plan": cl.plan_payload()}
+def finalize_msg(notes: str | None = None, turn: int = 1) -> Any:
+    payload: dict[str, Any] = {"orders": [mem.order(turn)], "plan": cl.plan_payload()}
     if notes is not None:
         payload["notes"] = notes
     return cl.reply(cl.use("finalize_turn", payload, "toolu_final"))
@@ -81,7 +81,7 @@ def finalize_msg(notes: str | None = None) -> Any:
 
 def play_memory_turns(player: ClaudeV1Player, client: Any, n: int) -> None:
     for t in range(1, n + 1):
-        client.replies.append(finalize_msg(notes=f"N{t}"))
+        client.replies.append(finalize_msg(notes=f"N{t}", turn=t))
         player.get_orders(mem.rich_obs(t))
 
 
