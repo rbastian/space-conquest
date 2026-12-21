@@ -428,3 +428,38 @@ def test_criterion_6_generated_game_played_for_several_turns(seed):
         game = executor.execute_phase_orders(game, orders)
         game, *_ = executor.execute_pre_turn_logic(game)
         game = executor.execute_phase_production(game)
+
+
+# --- scon-1ce: obs.stars order must not leak home-star identity ---
+
+
+def test_obs_stars_sorted_by_id_regardless_of_game_order():
+    game = make_game()
+    game.stars = [game.stars[i] for i in (3, 5, 0, 2, 4, 1)]
+    original = [s.id for s in game.stars]
+
+    obs = build_observation(game, "p1")
+
+    assert [s.id for s in obs.stars] == sorted(original)
+    assert [s["id"] for s in observation_to_dict(obs)["stars"]] == sorted(original)
+    assert [s.id for s in game.stars] == original
+
+
+def test_obs_stars_identical_for_different_unvisited_opponent_home():
+    def game_with_p2_home(home_id):
+        stars = [make_star(i, x=n) for n, i in enumerate("ABCDEF")]
+        stars[0].owner = "p1"
+        players = {
+            "p1": Player(id="p1", home_star="A", visited_stars={"A"}),
+            "p2": Player(id="p2", home_star=home_id, visited_stars={home_id}),
+        }
+        # opponent home placed first in list for one game, last for the other
+        if home_id == "B":
+            stars = [stars[1], stars[0], *stars[2:]]
+        else:
+            stars = [stars[5], stars[0], *stars[1:5]]
+        return Game(seed=1, turn=1, stars=stars, players=players, fleets=[])
+
+    a = build_observation(game_with_p2_home("B"), "p1")
+    b = build_observation(game_with_p2_home("F"), "p1")
+    assert a.stars == b.stars

@@ -128,7 +128,7 @@ def build_observation(game: Game, player_id: str) -> PlayerObservation:
             visited_stars=player.visited_stars,
             all_home_stars=all_home_stars,
         )
-        for star in game.stars
+        for star in sorted(game.stars, key=lambda star: star.id)
     )
 
     fleets = tuple(
