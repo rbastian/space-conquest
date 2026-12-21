@@ -17,7 +17,9 @@ from ..learn.lessons import lessons_hash
 from ..models.order import Order
 from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
+    FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
+    FatalProviderError,
     FinalizedTurn,
     Plan,
     TurnMemory,
@@ -32,6 +34,17 @@ from .llm_v1_common import (
 from .openai_common import DEFAULT_MODEL_ALIAS, resolve_model
 
 logger = logging.getLogger(__name__)
+
+
+def _is_fatal(exc: openai.OpenAIError) -> bool:
+    if getattr(exc, "status_code", None) in FATAL_HTTP_STATUSES:
+        return True
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        body = body.get("error", body)
+    code = body.get("code") if isinstance(body, dict) else None
+    fatal_codes = ("insufficient_quota", "billing_hard_limit_reached")
+    return getattr(exc, "code", None) in fatal_codes or code in fatal_codes
 
 
 class OpenAIV1Player:
@@ -124,6 +137,10 @@ class OpenAIV1Player:
             RecursionError,
         ) as exc:
             self._usage["errors"] += 1
+            if isinstance(exc, openai.OpenAIError) and _is_fatal(exc):
+                raise FatalProviderError(
+                    f"openai:v1 fatal API error on turn {obs.turn}: {exc}"
+                ) from exc
             logger.warning("OpenAI turn %s failed: %s", obs.turn, exc)
             orders = []
         if self._memory is not None:

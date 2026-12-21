@@ -24,6 +24,7 @@ from google.genai import _api_client, types
 
 from src.players import gemini_v1
 from src.players.gemini_v1 import GeminiV1Player
+from src.players.llm_v1_common import FatalProviderError
 from tests.test_claude_v1_scon_jsn_6 import board, move, sent
 from tests.test_gemini_v1_scon_h19 import FakeGemini, finalize, route
 
@@ -153,7 +154,7 @@ def test_ac2_turn_succeeds_on_the_third_attempt():
 
 
 # 529 is retried by google-genai's default list but is not in the Design's list.
-@pytest.mark.parametrize("status", [400, 403, 529])
+@pytest.mark.parametrize("status", [400, 529])
 def test_ac2_other_status_is_not_retried(status, caplog):
     player, requests = wire(status, "ok")
     # Guard: the policy must be configured, not merely absent.
@@ -163,6 +164,17 @@ def test_ac2_other_status_is_not_retried(status, caplog):
 
     assert len(requests) == 1
     assert_failed_turn(player, orders, caplog)
+
+
+def test_ac2_permission_denied_is_fatal_without_retry():
+    player, requests = wire(403, "ok")
+    assert player._config.http_options.retry_options is not None
+
+    with pytest.raises(FatalProviderError, match="403"):
+        player.get_orders(board())
+
+    assert len(requests) == 1
+    assert player.usage_stats()["errors"] == 1
 
 
 def test_ac3_sdk_accepts_the_configured_options():

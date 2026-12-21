@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 import re
+import sys
 from collections.abc import Iterable, Sequence
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
@@ -15,6 +16,7 @@ from typing import Literal
 from uuid import uuid4
 
 from ..models.game import HomePlacement
+from ..players.llm_v1_common import FatalProviderError
 from ..players.registry import create_controller, is_human_spec
 from .controller import Controller
 from .game_env import GameEnv
@@ -395,6 +397,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             home_placement=args.home_placement,
             trajectory_dir=args.trajectory_dir,
         )
+    except FatalProviderError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     except ValueError as exc:
         parser.error(str(exc))
 
