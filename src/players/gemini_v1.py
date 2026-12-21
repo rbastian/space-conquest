@@ -20,7 +20,9 @@ from ..models.order import Order
 from .gemini_common import DEFAULT_MODEL_ALIAS, resolve_model
 from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
+    FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
+    FatalProviderError,
     FinalizedTurn,
     Plan,
     TurnMemory,
@@ -38,6 +40,17 @@ logger = logging.getLogger(__name__)
 DEFAULT_REQUEST_TIMEOUT_MS = 120_000
 DEFAULT_RETRY_ATTEMPTS = 3
 RETRYABLE_HTTP_STATUS_CODES = (408, 429, 500, 502, 503, 504)
+
+
+def _is_fatal(exc: errors.APIError) -> bool:
+    if exc.code != 400:
+        return exc.code in FATAL_HTTP_STATUSES
+    # The SDK includes structured ErrorInfo reasons in the exception text.
+    details = str(exc).lower()
+    return any(
+        term in details
+        for term in ("api_key_invalid", "api key not valid", "invalid api key", "billing")
+    )
 
 
 class GeminiV1Player:
@@ -140,6 +153,10 @@ class GeminiV1Player:
             RecursionError,
         ) as exc:
             self._usage["errors"] += 1
+            if isinstance(exc, errors.APIError) and _is_fatal(exc):
+                raise FatalProviderError(
+                    f"gemini:v1 fatal API error on turn {obs.turn}: {exc}"
+                ) from exc
             logger.warning("Gemini turn %s failed: %s", obs.turn, exc)
             orders = []
         if self._memory is not None:

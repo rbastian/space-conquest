@@ -16,9 +16,11 @@ from ..models.order import Order
 from .claude_common import resolve_model
 from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
+    FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
     SYSTEM_PROMPT,
     TOOL_SPECS,
+    FatalProviderError,
     FinalizedTurn,
     Plan,
     TurnMemory,
@@ -168,7 +170,12 @@ class ClaudeV1Player:
         """Execute up to `max_tool_rounds` of tactical tool use and return legal turn orders."""
         self._usage_before_turn = self.usage_stats()
         self.plan = prune_expired_intents(self.plan, obs.turn)
-        orders = self._play_turn(obs)
+        try:
+            orders = self._play_turn(obs)
+        except (ValueError, TypeError) as exc:
+            self._errors += 1
+            logger.warning("Malformed Anthropic reply on turn %s: %s", obs.turn, exc)
+            orders = []
         if self._memory is not None:
             self._memory.record(obs, orders)
         return orders
@@ -207,6 +214,14 @@ class ClaudeV1Player:
                 )
             except anthropic.APIError as exc:
                 self._errors += 1
+                status = getattr(exc, "status_code", None)
+                if status in FATAL_HTTP_STATUSES or (
+                    status == 400
+                    and any(term in str(exc).lower() for term in ("credit balance", "billing"))
+                ):
+                    message = f"claude:v1 fatal API error on turn {obs.turn}: {exc}"
+                    logger.error(message)
+                    raise FatalProviderError(message) from exc
                 logger.warning("Anthropic API error on turn %s: %s", obs.turn, exc)
                 return []
 

@@ -22,6 +22,13 @@ from .tactical import (
 if TYPE_CHECKING:
     from google.genai.types import FunctionDeclaration
 
+FATAL_HTTP_STATUSES = frozenset({401, 402, 403, 404})
+
+
+class FatalProviderError(RuntimeError):
+    """The provider cannot serve further turns without user intervention."""
+
+
 MIN_TOOL_ROUNDS = 1
 DEFAULT_TOOL_ROUNDS = 3
 MAX_TOOL_ROUNDS = 5
