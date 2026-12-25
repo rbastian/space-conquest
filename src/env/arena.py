@@ -18,6 +18,7 @@ from uuid import uuid4
 from ..models.game import HomePlacement
 from ..players.llm_v1_common import FatalProviderError
 from ..players.registry import create_controller, is_human_spec
+from ..utils.naming import player_display_names
 from .controller import Controller
 from .game_env import GameEnv
 from .trajectory import TrajectoryLogger, final_stats, turn_meta
@@ -127,7 +128,13 @@ def _run_single_match(
     p1_spec = spec_a if a_slot == "p1" else spec_b
     p2_spec = spec_b if a_slot == "p1" else spec_a
 
-    env = GameEnv(max_turns=max_turns, reward_mode="sparse", home_placement=home_placement)
+    specs = {"p1": p1_spec, "p2": p2_spec}
+    env = GameEnv(
+        max_turns=max_turns,
+        reward_mode="sparse",
+        home_placement=home_placement,
+        controller_specs=specs,
+    )
     c_p1 = create_controller(p1_spec, seed=seed)
     c_p2 = create_controller(p2_spec, seed=seed)
     controllers: dict[str, Controller] = {"p1": c_p1, "p2": c_p2}
@@ -141,7 +148,6 @@ def _run_single_match(
         _call_reset(c_p2, "p2", seed)
         obs, _ = env.reset(seed=seed)
 
-        specs = {"p1": p1_spec, "p2": p2_spec}
         logger = None
         if trajectory_dir is not None:
             game_id = uuid4().hex
@@ -153,7 +159,13 @@ def _run_single_match(
         with logger or nullcontext() as log:
             if log:
                 log.log_match_start(
-                    game_id, seed, home_placement, max_turns, env.reward_mode, specs
+                    game_id,
+                    seed,
+                    home_placement,
+                    max_turns,
+                    env.reward_mode,
+                    specs,
+                    player_display_names(specs, seed),
                 )
             while env.agents:
                 if log:

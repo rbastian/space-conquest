@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ..models.game import Game
 from ..models.player import Player
 from ..models.star import Star
-from ..utils.naming import get_player_display_name
+from ..utils.naming import player_display_names
 
 if TYPE_CHECKING:
     from ..engine.combat import CombatEvent, RebellionEvent
@@ -53,16 +53,20 @@ class DisplayManager:
         return False
 
     def _get_display_name(self, player_id: str, game: Game) -> str:
-        """Get display name for a player ID.
+        """Get the player-facing label for a seat, e.g. "Admiral Hydrogen Vex (P1)".
 
         Args:
             player_id: Internal player ID ("p1" or "p2")
-            game: Current game state (for seed)
+            game: Current game state (its controller specs name each seat)
 
         Returns:
-            Display name for UI presentation
+            Display name followed by the seat, for UI presentation
         """
-        return get_player_display_name(player_id, game.seed)
+        return player_display_names(game.controller_specs, game.seed)[player_id]
+
+    def format_matchup(self, game: Game) -> str:
+        """Return both seats by name, e.g. "Admiral Hydrogen Vex (P1) vs Commander (P2)"."""
+        return f"{self._get_display_name('p1', game)} vs {self._get_display_name('p2', game)}"
 
     def show_turn_summary(
         self,
@@ -495,7 +499,7 @@ class DisplayManager:
             p1_name = self._get_display_name("p1", game)
             p2_name = self._get_display_name("p2", game)
             print(
-                f"{p1_name} (p1) and {p2_name} (p2) captured their opponent's home star in a simultaneous strike."
+                f"{p1_name} and {p2_name} captured their opponent's home star in a simultaneous strike."
             )
             print("History will remember this as a legendary stalemate.\n")
         elif game.winner in ("p1", "p2"):
@@ -734,12 +738,12 @@ class DisplayManager:
             if p1_production > 0:
                 p1_name = self._get_display_name("p1", game)
                 lines.append(
-                    f"  {REPORT_EMOJIS['production']} {p1_name} (p1): {p1_production} ships produced"
+                    f"  {REPORT_EMOJIS['production']} {p1_name}: {p1_production} ships produced"
                 )
             if p2_production > 0:
                 p2_name = self._get_display_name("p2", game)
                 lines.append(
-                    f"  {REPORT_EMOJIS['production']} {p2_name} (p2): {p2_production} ships produced"
+                    f"  {REPORT_EMOJIS['production']} {p2_name}: {p2_production} ships produced"
                 )
             lines.append("")
         return lines
@@ -772,8 +776,8 @@ class DisplayManager:
         p1_name = self._get_display_name("p1", game)
         p2_name = self._get_display_name("p2", game)
         lines.append("\nLegend:")
-        lines.append(f"  @X = {p1_name} (p1) controlled star")
-        lines.append(f"  #X = {p2_name} (p2) controlled star")
+        lines.append(f"  @X = {p1_name} controlled star")
+        lines.append(f"  #X = {p2_name} controlled star")
         lines.append("  NX = NPC/unowned star (N = RU value)")
         lines.append("  .. = empty space")
 
@@ -781,8 +785,8 @@ class DisplayManager:
         p1_stars = [s for s in game.stars if s.owner == "p1"]
         p2_stars = [s for s in game.stars if s.owner == "p2"]
 
-        lines.append(f"\n{p1_name} (p1) controls: {', '.join(s.id for s in p1_stars) or 'none'}")
-        lines.append(f"{p2_name} (p2) controls: {', '.join(s.id for s in p2_stars) or 'none'}")
+        lines.append(f"\n{p1_name} controls: {', '.join(s.id for s in p1_stars) or 'none'}")
+        lines.append(f"{p2_name} controls: {', '.join(s.id for s in p2_stars) or 'none'}")
         return "\n".join(lines)
 
     def format_statistics(self, game: Game) -> str:
@@ -824,9 +828,7 @@ class DisplayManager:
         # Print table
         p1_name = self._get_display_name("p1", game)
         p2_name = self._get_display_name("p2", game)
-        # Truncate names to fit in columns (max 18 chars for display)
-        p1_display = p1_name[:18] if len(p1_name) > 18 else p1_name
-        p2_display = p2_name[:18] if len(p2_name) > 18 else p2_name
+        p1_display, p2_display = p1_name, p2_name
 
         col_width = max(len(p1_display), len(p2_display), 10) + 2
         lines.append(f"{'Metric':<25} {p1_display:>{col_width}} {p2_display:>{col_width}}")
@@ -892,9 +894,7 @@ class DisplayManager:
         # Get player display names
         p1_name = self._get_display_name("p1", game)
         p2_name = self._get_display_name("p2", game)
-        # Truncate names to fit in columns (max 18 chars for display)
-        p1_display = p1_name[:18] if len(p1_name) > 18 else p1_name
-        p2_display = p2_name[:18] if len(p2_name) > 18 else p2_name
+        p1_display, p2_display = p1_name, p2_name
 
         # Get tool usage data (default to empty dict if player not in stats)
         p1_tools = tool_usage_stats.get("p1", {})
@@ -1017,6 +1017,7 @@ class DisplayManager:
         is_npc_defender = event.defender == "npc"
         opponent_id = "p1" if observing_player == "p2" else "p2"
         opponent_name = self._get_display_name(opponent_id, game)
+        me = self._get_display_name(observing_player, game)
 
         # Determine who attacked and who defended from observing player's perspective
         # The key insight: attacker = whoever arrived, defender = whoever was there
@@ -1041,29 +1042,29 @@ class DisplayManager:
                 # Attacker (p1, alphabetically first) won
                 if is_me_attacker:
                     casualties = self._format_casualties(event.attacker_losses, True)
-                    return f"{emoji} Your fleet ({event.attacker_ships} ships) clashed with {opponent_name}'s fleet ({event.defender_ships} ships) arriving simultaneously at {star_display}. You emerged victorious and now control {event.star_id}! {casualties}"
+                    return f"{emoji} {me}'s fleet ({event.attacker_ships} ships) clashed with {opponent_name}'s fleet ({event.defender_ships} ships) arriving simultaneously at {star_display}. {me} emerged victorious and now controls {event.star_id}! {casualties}"
                 else:
                     casualties = self._format_casualties(event.attacker_losses, False)
-                    return f"{emoji} Your fleet ({event.defender_ships} ships) clashed with {opponent_name}'s fleet ({event.attacker_ships} ships) arriving simultaneously at {star_display}. {opponent_name} emerged victorious and now controls {event.star_id}! {casualties}"
+                    return f"{emoji} {me}'s fleet ({event.defender_ships} ships) clashed with {opponent_name}'s fleet ({event.attacker_ships} ships) arriving simultaneously at {star_display}. {opponent_name} emerged victorious and now controls {event.star_id}! {casualties}"
             elif event.winner == "defender":
                 # Defender (p2, alphabetically second) won
                 if is_me_defender:
                     casualties = self._format_casualties(event.defender_losses, True)
-                    return f"{emoji} Your fleet ({event.defender_ships} ships) clashed with {opponent_name}'s fleet ({event.attacker_ships} ships) arriving simultaneously at {star_display}. You emerged victorious and now control {event.star_id}! {casualties}"
+                    return f"{emoji} {me}'s fleet ({event.defender_ships} ships) clashed with {opponent_name}'s fleet ({event.attacker_ships} ships) arriving simultaneously at {star_display}. {me} emerged victorious and now controls {event.star_id}! {casualties}"
                 else:
                     casualties = self._format_casualties(event.defender_losses, False)
-                    return f"{emoji} Your fleet ({event.attacker_ships} ships) clashed with {opponent_name}'s fleet ({event.defender_ships} ships) arriving simultaneously at {star_display}. {opponent_name} emerged victorious and now controls {event.star_id}! {casualties}"
+                    return f"{emoji} {me}'s fleet ({event.attacker_ships} ships) clashed with {opponent_name}'s fleet ({event.defender_ships} ships) arriving simultaneously at {star_display}. {opponent_name} emerged victorious and now controls {event.star_id}! {casualties}"
 
         # Scenario 7 & 8: NPC Combat
         if is_npc_defender:
             if event.winner == "attacker" and is_me_attacker:
                 # Scenario 7: Player conquers NPC
                 casualties = self._format_casualties(event.attacker_losses, True)
-                return f"{emoji} Your fleet ({event.attacker_ships} ships) emerged from hyperspace and defeated the NPC garrison ({event.defender_ships} ships) at {star_display}. You now control {event.star_id}! {casualties}"
+                return f"{emoji} {me}'s fleet ({event.attacker_ships} ships) emerged from hyperspace and defeated the NPC garrison ({event.defender_ships} ships) at {star_display}. {me} now controls {event.star_id}! {casualties}"
             elif event.winner == "defender" and is_me_attacker:
                 # Scenario 8: Player loses to NPC
                 casualties = self._format_casualties(event.defender_losses, False)
-                return f"{emoji} Your attacking fleet ({event.attacker_ships} ships) at {star_display} was repelled by the NPC garrison ({event.defender_ships} ships). {casualties}"
+                return f"{emoji} {me}'s attacking fleet ({event.attacker_ships} ships) at {star_display} was repelled by the NPC garrison ({event.defender_ships} ships). {casualties}"
             elif event.winner == "attacker":
                 # Opponent conquers NPC
                 casualties = self._format_casualties(event.attacker_losses, False)
@@ -1079,22 +1080,22 @@ class DisplayManager:
             casualties = self._format_casualties(event.attacker_losses, True)
             # Use "defending forces" instead of "garrison" (spec requirement)
             defender_type = "defending forces"
-            return f"{emoji} Your fleet ({event.attacker_ships} ships) emerged from hyperspace and defeated the {defender_type} ({event.defender_ships} ships) at {star_display}. You now control {event.star_id}! {casualties}"
+            return f"{emoji} {me}'s fleet ({event.attacker_ships} ships) emerged from hyperspace and defeated the {defender_type} ({event.defender_ships} ships) at {star_display}. {me} now controls {event.star_id}! {casualties}"
 
         # Scenario 2: Attacker wins & takes control (opponent attacking)
         if event.winner == "attacker" and not is_me_attacker and defender_all_lost:
             casualties = self._format_casualties(event.attacker_losses, False)
-            return f"{emoji} {opponent_name}'s fleet ({event.attacker_ships} ships) emerged from hyperspace and captured {star_display}. {opponent_name} now controls {event.star_id}! {casualties}"
+            return f"{emoji} {opponent_name}'s fleet ({event.attacker_ships} ships) emerged from hyperspace and captured {star_display} from {me}. {opponent_name} now controls {event.star_id}! {casualties}"
 
         # Scenario 3: Defender repels attacker (player defending)
         if event.winner == "defender" and is_me_defender and attacker_all_lost:
             casualties = self._format_casualties(event.defender_losses, True)
-            return f"{emoji} Your defending forces ({event.defender_ships} ships) at {star_display} repelled {opponent_name}'s attacking fleet ({event.attacker_ships} ships). {casualties}"
+            return f"{emoji} {me}'s defending forces ({event.defender_ships} ships) at {star_display} repelled {opponent_name}'s attacking fleet ({event.attacker_ships} ships). {casualties}"
 
         # Scenario 4: Defender repels attacker (player attacking fails)
         if event.winner == "defender" and is_me_attacker and attacker_all_lost:
             casualties = self._format_casualties(event.defender_losses, False)
-            return f"{emoji} Your attacking fleet ({event.attacker_ships} ships) at {star_display} was repelled by the defending forces ({event.defender_ships} ships). {casualties}"
+            return f"{emoji} {me}'s attacking fleet ({event.attacker_ships} ships) at {star_display} was repelled by the defending forces ({event.defender_ships} ships). {casualties}"
 
         # Fallback: generic report (shouldn't happen but defensive coding)
         is_player_winner = (
@@ -1107,7 +1108,7 @@ class DisplayManager:
             event.attacker_losses if event.winner == "attacker" else event.defender_losses
         )
         casualties = self._format_casualties(winner_losses, is_player_winner)
-        winner_name = "You" if is_player_winner else opponent_name
+        winner_name = me if is_player_winner else opponent_name
         return f"{emoji} Battle at {star_display}: {winner_name} won. {casualties}"
 
     def display_combat_results(

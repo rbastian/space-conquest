@@ -22,6 +22,7 @@ class GameEnv:
         reward_mode: Literal["sparse", "shaped"] = "sparse",
         default_seed: int = 42,
         home_placement: HomePlacement = "corners",
+        controller_specs: dict[str, str] | None = None,
     ) -> None:
         if max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {max_turns}")
@@ -32,6 +33,7 @@ class GameEnv:
         self.max_turns: int = max_turns
         self.reward_mode: Literal["sparse", "shaped"] = reward_mode
         self.default_seed: int = default_seed
+        self.controller_specs: dict[str, str] | None = controller_specs
         self.possible_agents: list[str] = list(self.AGENTS)
         self.agents: list[str] = []
 
@@ -56,6 +58,8 @@ class GameEnv:
         """Reset the environment to turn 1 ready for player orders."""
         actual_seed = self.default_seed if seed is None else seed
         game = generate_map(actual_seed, home_placement=self.home_placement)
+        if self.controller_specs is not None:
+            game.controller_specs = dict(self.controller_specs)
         game, _, _, _ = self._executor.execute_pre_turn_logic(game)
 
         self._game = game

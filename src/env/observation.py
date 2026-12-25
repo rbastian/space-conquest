@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from ..models.game import Game
 from ..models.star import Star
+from ..utils.naming import player_display_names
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ class PlayerObservation:
     hyperspace_losses_last_turn: list[dict[str, Any]]
     order_errors: list[str]
     home_placement: str = "corners"
+    display_names: dict[str, str] = field(default_factory=dict)
 
 
 def _observe_star(
@@ -176,12 +178,24 @@ def build_observation(game: Game, player_id: str) -> PlayerObservation:
         rebellions_last_turn=rebellions,
         hyperspace_losses_last_turn=hyperspace_losses,
         order_errors=order_errors,
+        display_names=player_display_names(game.controller_specs, game.seed),
+    )
+
+
+def identity_line(obs: PlayerObservation) -> str:
+    """Return a prompt sentence naming the observing seat and its opponent ("" if unnamed)."""
+    if not obs.display_names:
+        return ""
+    opponent = "p2" if obs.player_id == "p1" else "p1"
+    return (
+        f"You are {obs.display_names[obs.player_id]}. "
+        f"Your opponent is {obs.display_names[opponent]}."
     )
 
 
 def observation_to_dict(obs: PlayerObservation) -> dict[str, Any]:
     """Serialize a PlayerObservation into a JSON-compatible dictionary."""
-    return {
+    data: dict[str, Any] = {
         "turn": obs.turn,
         "player_id": obs.player_id,
         "home_star": obs.home_star,
@@ -194,3 +208,7 @@ def observation_to_dict(obs: PlayerObservation) -> dict[str, Any]:
         "hyperspace_losses_last_turn": copy.deepcopy(obs.hyperspace_losses_last_turn),
         "order_errors": list(obs.order_errors),
     }
+    # Present only when the observation carries names, so unnamed observations serialize as before.
+    if obs.display_names:
+        data["display_names"] = dict(obs.display_names)
+    return data

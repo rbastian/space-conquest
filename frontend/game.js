@@ -37,7 +37,8 @@ class GameController {
             stars: [],
             fleets: [],
             orders: [],
-            events: []
+            events: [],
+            displayNames: {}
         };
 
         // Event indicators (battles and rebellions)
@@ -356,6 +357,7 @@ class GameController {
         // Convert API response format to internal format
         this.gameState.turn = state.turn;
         this.gameState.phase = state.phase;
+        this.gameState.displayNames = state.displayNames ?? {};
         if (state.phase === 'WAITING_FOR_OPPONENT') {
             this.gameState.submitted = true;
         } else if (state.phase === 'AWAITING_ORDERS') {
@@ -533,7 +535,7 @@ class GameController {
 
     handleGameOver(winner) {
         this.gameState.phase = 'COMPLETED';
-        const winnerDisplay = winner === 'p1' ? 'PLAYER 1' : winner === 'p2' ? 'PLAYER 2' : winner.toUpperCase();
+        const winnerDisplay = this.gameState.displayNames[winner] ?? winner.toUpperCase();
 
         this.addTerminalLine('', 'system');
         this.addTerminalLine('='.repeat(50), 'success');
@@ -904,7 +906,7 @@ class GameController {
             content += `<div class="tooltip-row"><span class="tooltip-label">INTEL:</span> UNCHARTED</div>`;
         } else {
             // Full tactical intel
-            const ownerText = star.owner ? `PLAYER ${star.owner}` : 'NEUTRAL';
+            const ownerText = star.owner ? this.ownerName(star.owner) : 'NEUTRAL';
             content += `<div class="tooltip-row"><span class="tooltip-label">OWNER:</span> ${ownerText}</div>`;
             content += `<div class="tooltip-row"><span class="tooltip-label">SHIPS:</span> ${star.ships ?? 'UNKNOWN'}</div>`;
             content += `<div class="tooltip-row"><span class="tooltip-label">PRODUCTION:</span> ${star.baseRU} RU/TURN</div>`;
@@ -935,13 +937,19 @@ class GameController {
         this.tooltip.classList.add('hidden');
     }
 
+    // Name of the seat that owns a star or fleet (owner is 1 or 2), as the server labels it.
+    ownerName(owner) {
+        const seat = owner === 1 ? 'p1' : 'p2';
+        return this.gameState.displayNames[seat] ?? `PLAYER ${owner}`;
+    }
+
     showFleetTooltip(fleet, mouseX, mouseY) {
         const fromStar = this.gameState.stars.find(s => s.id === fleet.from);
         const toStar = this.gameState.stars.find(s => s.id === fleet.to);
 
         if (!fromStar || !toStar) return;
 
-        const ownerText = fleet.owner === 1 ? 'PLAYER 1' : 'PLAYER 2';
+        const ownerText = this.ownerName(fleet.owner);
 
         let content = `<div class="tooltip-title">FLEET IN TRANSIT</div>`;
         content += `<div class="tooltip-row"><span class="tooltip-label">OWNER:</span> ${ownerText}</div>`;
@@ -1236,6 +1244,13 @@ class GameController {
         // Update header
         document.getElementById('turnNumber').textContent = this.gameState.turn.toString().padStart(3, '0');
         document.getElementById('phaseIndicator').textContent = this.gameState.phase;
+
+        // Both seats by controller name, e.g. "Admiral Hydrogen Vex (P1) vs Commander (P2)"
+        const names = this.gameState.displayNames;
+        const seatNames = document.getElementById('seatNames');
+        if (seatNames && names.p1 && names.p2) {
+            seatNames.textContent = `${names.p1} vs ${names.p2}`;
+        }
 
         const seatBadge = document.getElementById('seatBadge');
         if (seatBadge && this.gameId) {

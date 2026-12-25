@@ -1,9 +1,12 @@
-"""Player naming utilities for display layer.
+"""Player naming: who plays each seat, as shown to players and to LLM prompts.
 
-Provides functions to generate admiral names for LLM opponents and
-get display names for players in the UI.
+Names follow the controller spec in each seat. The internal seat ids ("p1", "p2")
+are unchanged; only the display names are built here.
 """
 
+from __future__ import annotations
+
+from collections.abc import Mapping
 from random import Random
 
 # Admiral surname pool (10 names)
@@ -20,93 +23,80 @@ ADMIRAL_SURNAMES = [
     "Vorel",  # Mysterious, alien
 ]
 
+_V1_SUFFIXES = (":lessons", ":memory")
 
-def extract_model_name(model_id: str) -> str:
-    """Extract model name from Bedrock model ID.
 
-    Extracts the model family name (Sonnet, Haiku, Opus) from full
-    Bedrock model IDs like "us.anthropic.claude-3-5-sonnet-20241022-v1:0".
+def _providers() -> dict[str, tuple[str, dict[str, str], str]]:
+    """Map provider -> (default alias, alias table, word for models outside the table).
 
-    Args:
-        model_id: Full model ID from Bedrock
-
-    Returns:
-        Capitalized model name: "Sonnet", "Haiku", "Opus", or "Claude" as fallback
-
-    Examples:
-        >>> extract_model_name("us.anthropic.claude-3-5-sonnet-20241022-v1:0")
-        'Sonnet'
-        >>> extract_model_name("claude-3-haiku-20240307-v1:0")
-        'Haiku'
-        >>> extract_model_name("unknown-model-id")
-        'Claude'
+    Imported here, not at module level: the players package imports the env, which imports
+    this module.
     """
-    model_lower = model_id.lower()
-    if "sonnet" in model_lower:
-        return "Sonnet"
-    elif "haiku" in model_lower:
-        return "Haiku"
-    elif "opus" in model_lower:
-        return "Opus"
-    return "Claude"  # Generic fallback for unknown models
+    from ..players import claude_common, gemini_common, openai_common
+
+    return {
+        "claude": (claude_common.DEFAULT_MODEL_ALIAS, claude_common.MODEL_ALIASES, "Claude"),
+        "gemini": (gemini_common.DEFAULT_MODEL_ALIAS, gemini_common.MODEL_ALIASES, "Gemini"),
+        "openai": (openai_common.DEFAULT_MODEL_ALIAS, openai_common.MODEL_ALIASES, "OpenAI"),
+    }
 
 
-def select_admiral_name(game_seed: int, model_id: str) -> str:
-    """Generate admiral name from game seed and model ID.
-
-    Uses seed-based selection to deterministically generate a unique admiral
-    name for each game. Same seed + same model always produces the same name,
-    enabling reproducibility and consistency within a game session.
-
-    Args:
-        game_seed: Game seed for reproducibility
-        model_id: LLM model ID (used to extract model name)
-
-    Returns:
-        Full display name in format: "Admiral [Model] [Surname]"
-
-    Examples:
-        >>> select_admiral_name(42, "us.anthropic.claude-3-5-sonnet-20241022-v1:0")
-        'Admiral Sonnet Krios'
-        >>> select_admiral_name(42, "claude-3-haiku-20240307-v1:0")
-        'Admiral Haiku Krios'
-        >>> select_admiral_name(123, "claude-3-5-sonnet-20241022-v1:0")
-        'Admiral Sonnet Vex'
-    """
-    model_name = extract_model_name(model_id)
-    rng = Random(game_seed)
-    surname = rng.choice(ADMIRAL_SURNAMES)
-
-    return f"Admiral {model_name} {surname}"
+def _model_word(spec: str) -> str:
+    """Return the model word of an LLM spec, e.g. 'Opus' for 'claude:v1:opus:memory'."""
+    base = spec
+    while base.endswith(_V1_SUFFIXES):
+        base = base.rpartition(":")[0]
+    provider, _, rest = base.partition(":")
+    default, aliases, provider_word = _providers()[provider]
+    _, _, model = rest.partition(":")
+    if not model:
+        return default.capitalize()
+    if model in aliases:
+        return model.capitalize()
+    for alias, model_id in aliases.items():
+        if model_id == model:
+            return alias.capitalize()
+    return provider_word
 
 
-def get_player_display_name(
-    player_id: str, game_seed: int | None = None, model_id: str | None = None
-) -> str:
-    """Get display name for a player.
+def _surname(seat: str, seed: int) -> str:
+    """Pick the surname for `seat` so that P1 and P2 never share one in the same game."""
+    rng = Random(seed)
+    first = rng.randrange(len(ADMIRAL_SURNAMES))
+    second = (first + 1 + rng.randrange(len(ADMIRAL_SURNAMES) - 1)) % len(ADMIRAL_SURNAMES)
+    return ADMIRAL_SURNAMES[first if seat == "p1" else second]
 
-    Transforms internal player IDs ("p1", "p2") into user-friendly display names.
-    - p1: "Commander" (human player designation)
-    - p2: "Admiral [Model] [Surname]" (LLM opponent with personality)
 
-    Args:
-        player_id: Internal player ID ("p1" or "p2")
-        game_seed: Game seed (required for p2)
-        model_id: Model ID (required for p2)
-
-    Returns:
-        Display name for UI presentation
+def get_player_display_name(seat: str, spec: str, seed: int) -> str:
+    """Return the bare display name for the controller `spec` playing `seat`.
 
     Examples:
-        >>> get_player_display_name("p1")
+        >>> get_player_display_name("p1", "human", 42)
         'Commander'
-        >>> get_player_display_name("p2", 42, "claude-3-5-sonnet-20241022-v1:0")
-        'Admiral Sonnet Krios'
-        >>> get_player_display_name("p2")  # Missing seed/model
-        'p2'
+        >>> get_player_display_name("p2", "bot:greedy", 42)
+        'Greedy Bot'
+        >>> get_player_display_name("p1", "gemini:v1", 42)  # doctest: +SKIP
+        'Admiral Hydrogen Krios'
     """
-    if player_id == "p1":
+    if spec == "human":
         return "Commander"
-    elif player_id == "p2" and game_seed is not None and model_id is not None:
-        return select_admiral_name(game_seed, model_id)
-    return player_id  # Fallback to raw ID if parameters missing
+    if spec == "bot:greedy":
+        return "Greedy Bot"
+    if spec == "bot:passive":
+        return "Passive Bot"
+    if spec.partition(":")[0] not in _providers():
+        return spec  # not a controller this game names; show the spec itself
+    return f"Admiral {_model_word(spec)} {_surname(seat, seed)}"
+
+
+def player_label(seat: str, name: str) -> str:
+    """Return the player-facing label: the name followed by the seat, e.g. 'Commander (P2)'."""
+    return f"{name} ({seat.upper()})"
+
+
+def player_display_names(controllers: Mapping[str, str], seed: int) -> dict[str, str]:
+    """Return the labelled display name of every seat, e.g. {'p1': 'Admiral Hydrogen Vex (P1)'}."""
+    return {
+        seat: player_label(seat, get_player_display_name(seat, spec, seed))
+        for seat, spec in controllers.items()
+    }

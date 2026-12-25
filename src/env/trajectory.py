@@ -60,6 +60,7 @@ class TrajectoryLogger:
         max_turns: int | None,
         reward_mode: str,
         controllers: dict[str, str],
+        display_names: dict[str, str] | None = None,
     ) -> None:
         self._write(
             "match_start",
@@ -70,6 +71,7 @@ class TrajectoryLogger:
             max_turns=max_turns,
             reward_mode=reward_mode,
             controllers=controllers,
+            display_names=display_names or {},
         )
 
     def log_step(

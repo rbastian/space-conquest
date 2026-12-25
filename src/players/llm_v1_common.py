@@ -8,7 +8,12 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from ..env.observation import ObservedStar, PlayerObservation, observation_to_dict
+from ..env.observation import (
+    ObservedStar,
+    PlayerObservation,
+    identity_line,
+    observation_to_dict,
+)
 from ..learn.lessons import format_lessons_section
 from ..models.order import Order
 from .tactical import (
@@ -437,9 +442,9 @@ def build_user_message_parts(
     plan_json = json.dumps(asdict(plan), separators=(",", ":"))
     summary_json = json.dumps(summary, separators=(",", ":"))
     obs_json = json.dumps(observation_to_dict(obs), separators=(",", ":"))
-    message = (
-        f"Prior Plan:\n{plan_json}\n\nTactical Summary:\n{summary_json}\n\nObservation:\n{obs_json}"
-    )
+    identity = identity_line(obs)
+    intro = f"{identity}\n\n" if identity else ""
+    message = f"{intro}Prior Plan:\n{plan_json}\n\nTactical Summary:\n{summary_json}\n\nObservation:\n{obs_json}"
     if memory is None:
         return "", message
     prefix, body = memory.section_parts()

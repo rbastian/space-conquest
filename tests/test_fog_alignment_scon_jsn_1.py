@@ -54,10 +54,11 @@ def test_criterion_1_obsolete_spec_is_deleted():
 
 
 def test_criterion_1_display_names_without_a_model_id():
+    # An unbound game has no controller specs, so both seats default to human (scon-108).
     game = Game(seed=42, turn=1)
     display = DisplayManager()
-    assert display._get_display_name("p1", game) == "Commander"
-    assert display._get_display_name("p2", game) == "p2"
+    assert display._get_display_name("p1", game) == "Commander (P1)"
+    assert display._get_display_name("p2", game) == "Commander (P2)"
 
 
 # --- Criterion 5: web server ---
