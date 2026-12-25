@@ -16,6 +16,7 @@ and orders, after every phase and every turn.
 | `test_orders.py` | orders | Order validation properties. |
 | `test_fog_persistence.py` | fog_persistence | Fog of war, determinism, save/load. |
 | `test_contract_<group>.py` | planner (contract) | Pins each group's test names and runs them against a mutated engine. |
+| `_contract_helpers.py` | planner (contract) | Helpers for the contract tests only. |
 
 A group writes only its own `test_<group>.py`. Nobody but the foundation edits
 `conftest.py`, `strategies.py` or `driver.py`; a group that needs another
