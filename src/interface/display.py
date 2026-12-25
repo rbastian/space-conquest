@@ -1078,9 +1078,7 @@ class DisplayManager:
         # Scenario 1: Attacker wins & takes control (player attacking)
         if event.winner == "attacker" and is_me_attacker and defender_all_lost:
             casualties = self._format_casualties(event.attacker_losses, True)
-            # Use "defending forces" instead of "garrison" (spec requirement)
-            defender_type = "defending forces"
-            return f"{emoji} {me}'s fleet ({event.attacker_ships} ships) emerged from hyperspace and defeated the {defender_type} ({event.defender_ships} ships) at {star_display}. {me} now controls {event.star_id}! {casualties}"
+            return f"{emoji} {me}'s fleet ({event.attacker_ships} ships) emerged from hyperspace and defeated {opponent_name}'s fleet ({event.defender_ships} ships) at {star_display}. {me} now controls {event.star_id}! {casualties}"
 
         # Scenario 2: Attacker wins & takes control (opponent attacking)
         if event.winner == "attacker" and not is_me_attacker and defender_all_lost:
@@ -1095,7 +1093,7 @@ class DisplayManager:
         # Scenario 4: Defender repels attacker (player attacking fails)
         if event.winner == "defender" and is_me_attacker and attacker_all_lost:
             casualties = self._format_casualties(event.defender_losses, False)
-            return f"{emoji} {me}'s attacking fleet ({event.attacker_ships} ships) at {star_display} was repelled by the defending forces ({event.defender_ships} ships). {casualties}"
+            return f"{emoji} {me}'s attacking fleet ({event.attacker_ships} ships) at {star_display} was repelled by {opponent_name}'s fleet ({event.defender_ships} ships). {casualties}"
 
         # Fallback: generic report (shouldn't happen but defensive coding)
         is_player_winner = (
