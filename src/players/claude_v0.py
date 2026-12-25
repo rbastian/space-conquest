@@ -9,7 +9,12 @@ from typing import Any
 
 import anthropic
 
-from ..env.observation import ObservedStar, PlayerObservation, observation_to_dict
+from ..env.observation import (
+    ObservedStar,
+    PlayerObservation,
+    identity_line,
+    observation_to_dict,
+)
 from ..models.order import Order
 from .claude_common import resolve_model
 
@@ -185,7 +190,9 @@ class ClaudeV0Player:
         self._usage_before_turn = self.usage_stats()
         prior_notes = self.scratchpad[: self.max_scratchpad_chars]
         obs_json = json.dumps(observation_to_dict(obs), separators=(",", ":"))
-        user_content = f"Scratchpad:\n{prior_notes}\n\nObservation:\n{obs_json}"
+        identity = identity_line(obs)
+        intro = f"{identity}\n\n" if identity else ""
+        user_content = f"{intro}Scratchpad:\n{prior_notes}\n\nObservation:\n{obs_json}"
 
         messages: list[dict[str, Any]] = [{"role": "user", "content": user_content}]
         for attempt in range(2):
