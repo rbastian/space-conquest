@@ -48,10 +48,11 @@ def _greedy_controllers(seed: int):
 # --------------------------------------------------------------------------
 
 
-def test_default_profile_is_fast_and_reproducible():
+def test_default_profile_is_fast_and_randomized():
+    """Fresh random examples on every run (rbastian), bounded cost, no shrinking."""
     prof = settings.get_profile("default")
     assert 10 <= prof.max_examples <= 25
-    assert prof.derandomize is True
+    assert prof.derandomize is False
     assert prof.database is None
     assert prof.deadline is None
     assert Phase.shrink not in prof.phases
@@ -86,8 +87,8 @@ def _loaded_profile(env_value: str | None) -> list:
 def test_conftest_loads_profile_from_environment():
     default = settings.get_profile("default")
     deep = settings.get_profile("deep")
-    assert _loaded_profile(None) == [default.max_examples, True]
-    assert _loaded_profile("default") == [default.max_examples, True]
+    assert _loaded_profile(None) == [default.max_examples, False]
+    assert _loaded_profile("default") == [default.max_examples, False]
     assert _loaded_profile("deep") == [deep.max_examples, False]
 
 
