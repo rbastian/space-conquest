@@ -22,8 +22,10 @@ MODULE = "test_fog_persistence"
 REQUIRED = (
     "test_observation_reveals_only_known_info",
     "test_observation_ignores_hidden_state",
+    "test_combat_reports_only_to_participants",
     "test_same_seed_same_orders_same_game",
     "test_save_load_round_trip",
+    "test_save_load_save_is_stable",
     "test_save_load_mid_game_continuation",
 )
 
@@ -95,3 +97,27 @@ def test_continuation_property_catches_lost_seat_dice(monkeypatch):
 
     monkeypatch.setattr(serialization, "_serialize_game", no_dice)
     assert_property_catches(mod.test_save_load_mid_game_continuation)
+
+
+def test_combat_report_property_catches_leak_to_bystander(monkeypatch):
+    """Every combat report is shown to both seats, even to a seat not in it."""
+    mod = load_group(MODULE)
+    monkeypatch.setattr(observation, "player_participated_in_combat", lambda combat, pid: True)
+    assert_property_catches(mod.test_combat_reports_only_to_participants)
+
+
+def test_resave_property_catches_drift_on_load(monkeypatch):
+    """Loading drops each player's home star from visited_stars.
+
+    The first save is right; the save of the loaded game differs from it.
+    """
+    mod = load_group(MODULE)
+    real = serialization._deserialize_player
+
+    def forgets_home(data):
+        player = real(data)
+        player.visited_stars.discard(player.home_star)
+        return player
+
+    monkeypatch.setattr(serialization, "_deserialize_player", forgets_home)
+    assert_property_catches(mod.test_save_load_save_is_stable)
