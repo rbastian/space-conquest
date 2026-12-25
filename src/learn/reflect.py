@@ -61,6 +61,7 @@ import openai
 
 from ..env.trajectory import load_trajectory
 from ..players import claude_common, openai_common
+from ..utils.naming import ADMIRAL_SURNAMES
 from . import digest, lessons
 
 DEFAULT_MODEL = "opus"
@@ -164,7 +165,7 @@ def validate_reply(reply: str, forbidden_names: Iterable[str]) -> tuple[list[str
     text = "\n".join(bullets)
     for name in sorted(forbidden_names):
         if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE):
-            errors.append(f"A lesson names the star {name!r}; lessons must not name stars.")
+            errors.append(f"A lesson names {name!r}; lessons must not name stars or players.")
     for pair in dict.fromkeys(_COORDINATES.findall(text)):
         errors.append(f"A lesson has the coordinates {pair}; lessons must not use coordinates.")
     return bullets, errors
@@ -217,7 +218,7 @@ def run_reflect(
 ) -> int:
     """Run steps 1-6 of the module docstring and return the exit code (0 success, 1 failure)."""
     digests: list[str] = []
-    forbidden: set[str] = set()
+    forbidden: set[str] = set(ADMIRAL_SURNAMES)
     for path in paths:
         try:
             games = _split_games(load_trajectory(path))
@@ -227,7 +228,8 @@ def run_reflect(
                     label = f" game {game_id}" if len(games) > 1 else ""
                     print(f"warning: skipping {path}{label}: not a complete game", file=err)
                     continue
-                usable.append((digest.build_digest(records), digest.star_names(records)))
+                names = digest.star_names(records) | digest.player_names(records)
+                usable.append((digest.build_digest(records), names))
         # The last three: valid JSON that is not shaped like a trajectory.
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f"warning: skipping {path}: {type(exc).__name__}: {exc}", file=err)

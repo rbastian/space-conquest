@@ -24,6 +24,7 @@ from src.models.game import Game
 from src.models.order import Order
 from src.players.llm_v1_common import FatalProviderError
 from src.players.registry import create_controller, is_human_spec
+from src.utils.naming import player_display_names
 from src.utils.serialization import load_game, save_game
 
 if TYPE_CHECKING:
@@ -86,6 +87,7 @@ class GameOrchestrator:
         self.trajectory_path = trajectory_path
         self.controller_specs = controller_specs or {"p1": "human", "p2": "human"}
         self.game = game
+        self.game.controller_specs = dict(self.controller_specs)
         self.players = {"p1": p1_controller, "p2": p2_controller}
         self.turn_executor = TurnExecutor()
         self.display = DisplayManager()
@@ -151,6 +153,7 @@ class GameOrchestrator:
                 MAX_TURNS,
                 "sparse",
                 self.controller_specs,
+                player_display_names(self.controller_specs, self.game.seed),
             )
 
         initial_winner = self.game.winner
@@ -244,6 +247,7 @@ class GameOrchestrator:
             Dictionary mapping player ID to list of orders
         """
         orders = {}
+        names = player_display_names(self.controller_specs, self.game.seed)
         for pid, controller in self.players.items():
             if (
                 self.tui
@@ -256,7 +260,7 @@ class GameOrchestrator:
                 if self.tui:
                     orders[pid] = self.tui.ai_orders(
                         self.game,
-                        self.controller_specs[pid],
+                        names[pid],
                         partial(controller.get_orders, self.game, observations.get(pid)),
                     )
                 elif isinstance(controller, ControllerAdapter) and pid in observations:

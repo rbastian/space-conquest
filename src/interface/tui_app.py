@@ -373,7 +373,9 @@ class SpaceConquestTUI(App):
         self.update_game_state(game)
         self.accepting_orders = True
         terminal = self.terminal_panel
-        terminal.show_info(f"[bold cyan]Turn {game.turn} - {player_id.upper()}[/bold cyan]")
+        seat_name = self.display_manager._get_display_name(player_id, game)
+        terminal.show_info(f"[bold cyan]Turn {game.turn} - {seat_name}[/bold cyan]")
+        terminal.show_info(escape(self.display_manager.format_matchup(game)))
         terminal.write("")
         obs = build_observation(game, player_id)
         for event in obs.combats_last_turn:
@@ -414,7 +416,8 @@ class SpaceConquestTUI(App):
         if game.winner == "draw":
             outcome = "Draw! Both home stars were captured."
         elif game.winner:
-            outcome = f"{game.winner.upper()} wins by capturing the enemy home star!"
+            winner = self.display_manager._get_display_name(game.winner, game)
+            outcome = f"{winner} wins by capturing the enemy home star!"
         else:
             outcome = f"Turn cap ({turns}) reached without a winner."
         heading = f"CONQUEST COMPLETE\n{outcome}\nGame Duration: {turns} turns     Seed: {game.seed}"
@@ -790,7 +793,8 @@ class SpaceConquestTUI(App):
         """
         player = self.game.players[self.player_id]
 
-        terminal.show_info(f"[bold]{player.id.upper()} status (turn {self.game.turn})[/bold]")
+        seat_name = self.display_manager._get_display_name(player.id, self.game)
+        terminal.show_info(f"[bold]{seat_name} status (turn {self.game.turn})[/bold]")
         terminal.write("")
 
         # Calculate totals

@@ -61,6 +61,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from ..utils.naming import player_display_names
+
 MAX_DIGEST_CHARS = 40_000
 
 # Longest plan line kept in a digest.
@@ -76,6 +78,20 @@ _KEEP = -1
 def is_complete(records: Sequence[dict[str, Any]]) -> bool:
     """True when the records hold a ``match_start`` and a ``match_end`` record."""
     return {"match_start", "match_end"} <= {r["type"] for r in records}
+
+
+def player_names(records: Sequence[dict[str, Any]]) -> set[str]:
+    """The bare display name of each seat (no seat suffix). Reflect forbids these names too.
+
+    Older logs have no ``display_names``; their names come from the controllers and seed.
+    """
+    start = next((r for r in records if r["type"] == "match_start"), None)
+    if start is None:
+        return set()
+    labels = start.get("display_names") or player_display_names(
+        start.get("controllers") or {}, start.get("seed", 42)
+    )
+    return {label.removesuffix(f" ({seat.upper()})") for seat, label in labels.items()}
 
 
 def star_names(records: Sequence[dict[str, Any]]) -> set[str]:

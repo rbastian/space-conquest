@@ -57,6 +57,10 @@ class Game:
     ships_lost_rebellion: dict[str, int] = field(default_factory=lambda: {"p1": 0, "p2": 0})
 
     home_placement: HomePlacement = "corners"
+    # Controller spec per seat, bound by the match runner so names can follow who plays.
+    controller_specs: dict[str, str] = field(
+        default_factory=lambda: {"p1": "human", "p2": "human"}, compare=False, repr=False
+    )
 
     def duration(self, max_turns: int) -> int:
         """Return the deciding combat turn (including a draw), or the cap at truncation."""
