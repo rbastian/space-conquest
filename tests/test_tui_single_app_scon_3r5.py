@@ -172,7 +172,7 @@ class UI:
             await self.pilot.pause(0.05)
 
     async def human_turn(self, turn, pid="p1"):
-        header = f"Turn {turn} - {pid.upper()}"
+        header = f"Turn {turn} - Commander ({pid.upper()})"
         await self.until(
             lambda: header in self.terminal() and self.elapsed() is None, f"{header} to start"
         )
@@ -319,7 +319,7 @@ def greedy_match(tmp_path_factory):
 
         async def script(ui):
             for turn in range(1, GOLDEN["turns"] + 2):
-                header = f"Turn {turn} - P1"
+                header = f"Turn {turn} - Commander (P1)"
                 await ui.until(
                     lambda: (
                         SUMMARY in ui.everything()
@@ -618,7 +618,7 @@ def test_criterion_4_read_only_commands_work_and_orders_are_refused(monkeypatch,
         # a refused "done" must not be replayed as this turn's "done"
         await ui.pilot.pause(0.5)
         assert stub.calls == 1
-        assert "Turn 3 - P1" not in ui.terminal()
+        assert "Turn 3 - Commander (P1)" not in ui.terminal()
         await ui.send("done")
         await ui.thinking()
         stub.move()
@@ -684,7 +684,7 @@ def test_criterion_8_hotseat_plays_a_full_game_in_one_app(monkeypatch, capsys):
     async def script(ui):
         for turn in range(1, 15):
             for pid, other in (("p1", "p2"), ("p2", "p1")):
-                header = f"Turn {turn} - {pid.upper()}"
+                header = f"Turn {turn} - Commander ({pid.upper()})"
                 await ui.until(
                     lambda: SUMMARY in ui.everything() or header in ui.terminal(), header
                 )

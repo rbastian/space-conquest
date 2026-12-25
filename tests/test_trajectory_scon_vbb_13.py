@@ -327,7 +327,7 @@ def test_criterion_2_arena_records_replay_exactly(tmp_path, home_placement):
     assert records[0]["home_placement"] == home_placement
 
     steps = {(r["turn"], r["player_id"]): r for r in of_type(records, "step")}
-    env = GameEnv(home_placement=home_placement)
+    env = GameEnv(home_placement=home_placement, controller_specs={"p1": GREEDY, "p2": GREEDY})
     obs, _ = env.reset(seed=1)
     played = 0
     while env.agents:

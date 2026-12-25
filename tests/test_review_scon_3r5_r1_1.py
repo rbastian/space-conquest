@@ -76,7 +76,7 @@ def test_game_end_reports_the_home_star_battle(monkeypatch, capsys):
                     return
                 log = "\n".join(line.text for line in self.terminal_panel.lines)
                 for turn in range(1, 7):
-                    if f"Turn {turn} - P1" in log and turn not in handled:
+                    if f"Turn {turn} - Commander (P1)" in log and turn not in handled:
                         handled.add(turn)
                         if turn == 1:
                             await enter("move 30 from A to B")

@@ -12,7 +12,7 @@ def test_status_during_opening_ai_turn_and_final_screen(monkeypatch):
     async def script(ui):
         await ui.thinking()
         assert "Resources:" in await ui.reply("status")
-        assert "Turn 1 - P2" not in ui.terminal()
+        assert "Turn 1 - Commander (P2)" not in ui.terminal()
         opponent.move()
         await ui.human_turn(1, "p2")
         await ui.enter("done")
