@@ -17,6 +17,7 @@ from ..env.observation import PlayerObservation, build_observation, player_parti
 from ..models.game import Game, HomePlacement
 from ..models.order import Order
 from ..models.star import Star
+from ..utils.naming import player_display_names
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,7 @@ class GameSession:
             "fleets": own_fleets,
             "yourStars": controlled_stars,
             "yourFleets": own_fleets,
+            "displayNames": player_display_names(self.game.controller_specs, self.game.seed),
         }
 
     def _serialize_star(self, star: Star, visited: bool = True, show_ships: bool = True) -> dict:

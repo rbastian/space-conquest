@@ -121,6 +121,7 @@ async def create_game(
         session = await sessions.create_session(
             seed=actual_seed, home_placement=request.home_placement
         )
+        session.game.controller_specs = {"p1": "human", "p2": opponent}
         if p2_controller is not None:
             session.seats["p2"].controller = p2_controller
             reset_fn = getattr(p2_controller, "reset", None)

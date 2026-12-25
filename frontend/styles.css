@@ -1475,6 +1475,12 @@ tbody tr:active {
     border-color: var(--color-player2);
 }
 
+.seat-names {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    align-self: center;
+}
+
 .seat-badge.hidden,
 .invite-banner.hidden {
     display: none;
