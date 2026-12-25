@@ -94,6 +94,9 @@ class DisplayManager:
             rebellion_events: Optional list of rebellion events from last turn
         """
         display_name = self._get_display_name(player.id, game)
+        if set(game.controller_specs.values()) == {"human", "bot:greedy"}:
+            opponent_id = "p2" if player.id == "p1" else "p1"
+            display_name += f" vs {self._get_display_name(opponent_id, game)}"
         print(f"\n{'=' * 60}")
         print(f"Turn {game.turn} - {display_name}")
         print(f"{'=' * 60}\n")
