@@ -122,40 +122,10 @@ Each player:
 
 ## 6. Turn Structure
 
-Each turn executes in 5 sequential phases. Players submit orders AFTER seeing results from the previous turn (combat, hyperspace losses, rebellions). Orders create fleets that depart at the START of the next turn.
+Each turn executes in 7 sequential phases, in this exact order: orders create fleets, movement, combat, rebellions, victory check, turn counter + 1, production. Players submit orders after seeing the results of the previous turn (combat, hyperspace losses, rebellions).
 
-### Phase 1 – Fleet Movement
-1. **Hyperspace Survival Roll (ALL-OR-NOTHING)**: Each hyperspace fleet rolls for survival:
-   - The per-turn destruction chance depends on the journey's total distance (n log n scaling, see §8).
-   - Failed roll: ENTIRE fleet is destroyed (all ships lost)
-   - Passed roll: Fleet survives intact (0 ships lost)
-   - Implementation: a random number in [0, 1) below the per-turn risk = fleet destroyed
-   - **IMPORTANT**: This is NOT per-ship attrition. Either the entire fleet is lost or none of it is.
-2. Surviving fleets reduce `dist_remaining` by 1.
-3. Fleets with distance 0 **arrive** and merge with stationed ships at destination.
-4. Upon arrival at unknown stars, reveal RU to that player.
-
-**Key Timing:** Fleets created in the previous turn's Phase 4 (Orders) move for the first time in this phase.
-
-### Phase 2 – Combat Resolution
-- Merge same-owner fleets at each star.
-- For every star with opposing fleets:
-  - Compare ship counts:
-    - Higher number **wins**.
-    - Lower number **loses all** (no retreat).
-    - Winner loses `ceil(loser/2)` ships.
-    - **Tie** → mutual destruction (both fleets = 0).
-  - If winner survives and didn't own star, gains control.
-
-**Combat Events:** All combat results are stored in `game.combats_last_turn` and displayed to players before they submit next turn's orders.
-
-### Phase 3 – Victory Assessment
-- If a player wins combat at opponent's Home Star → **immediate victory**.
-- If both capture enemy home stars on same turn → **draw**.
-- **If victory occurs:** Game ends immediately. Phases 4 and 5 are skipped.
-
-### Phase 4 – Process Orders
-- Players submit move orders (this happens AFTER seeing Phase 2 combat results):
+### Phase 1 – Process Orders
+- Players submit move orders (players see the results of the previous turn's resolution first):
 ```json
 {"moves": [
   {"from": "A", "to": "F", "ships": 3},
@@ -172,34 +142,65 @@ Each turn executes in 5 sequential phases. Players submit orders AFTER seeing re
     - Invalid ship counts (≤0 or non-integer)
   - **Error handling:** Invalid orders never crash the game. Errors are logged in `game.order_errors` for player review.
   - **No retries:** Order validation occurs at execution time. Players cannot retry within the same turn.
-- Valid orders create Fleet objects that will depart in Phase 1 of the NEXT turn.
-- Ships ordered to move remain stationed at their origin star until next turn.
+- Valid orders create Fleet objects immediately; ships are deducted from the origin star and the fleets move in Phase 2 of this same turn.
 - Ships in hyperspace cannot be recalled.
 
-**Key Timing:** Orders are submitted AFTER seeing combat results from the current turn, but created fleets remain at their origin star until the START of the next turn. In the next turn's Phase 1, fleets depart BEFORE Phase 2 combat occurs. This means ships ordered to move do NOT participate in defense of their origin star - they leave before combat is resolved.
+**Key Timing:** Orders are submitted after seeing the results of the previous turn, and are processed first in the turn. The new fleets take their first movement step in Phase 2, before combat in Phase 3. Ships ordered to move therefore do NOT defend their origin star this turn.
 
-### Phase 5 – Rebellions & Production
+### Phase 2 – Fleet Movement
+1. **Hyperspace Survival Roll (ALL-OR-NOTHING)**: Each hyperspace fleet rolls for survival:
+   - The per-turn destruction chance depends on the journey's total distance (n log n scaling, see §8).
+   - Failed roll: ENTIRE fleet is destroyed (all ships lost)
+   - Passed roll: Fleet survives intact (0 ships lost)
+   - Implementation: a random number in [0, 1) below the per-turn risk = fleet destroyed
+   - **IMPORTANT**: This is NOT per-ship attrition. Either the entire fleet is lost or none of it is.
+2. Surviving fleets reduce `dist_remaining` by 1.
+3. Fleets with distance 0 **arrive** and merge with stationed ships at destination.
+4. Upon arrival at unknown stars, reveal RU to that player.
 
-This phase has two sub-phases that execute sequentially:
+**Key Timing:** Fleets created by this turn's orders (Phase 1) move in this same phase, so they depart before combat.
 
-**Sub-Phase 5a: Rebellions**
-- For each captured NPC star controlled by a player:
+### Phase 3 – Combat Resolution
+- Merge same-owner fleets at each star.
+- For every star with opposing fleets:
+  - Compare ship counts:
+    - Higher number **wins**.
+    - Lower number **loses all** (no retreat).
+    - Winner loses `ceil(loser/2)` ships.
+    - **Tie** → mutual destruction (both fleets = 0).
+  - If winner survives and didn't own star, gains control.
+
+**Combat Events:** All combat results are stored in `game.combats_last_turn` and displayed to players before they submit the next turn's orders.
+
+### Phase 4 – Rebellions
+Rebellions are rolled right after combat and BEFORE the victory check.
+- For each star controlled by a player:
   - **Home stars are immune to rebellion** regardless of garrison strength
   - **For non-home stars**: If stationed ships < RU → 50% chance of rebellion
   - On 4–6 (d6), rebellion spawns RU rebel ships.
   - Resolve combat vs stationed ships (standard combat rules).
   - If rebels win, star reverts to NPC control with surviving rebel ships.
-  - Rebellion events are reported to the affected player in the next turn's observation (via `rebellions_last_turn` field).
-- Track which stars experienced rebellions (for production phase).
+  - Rebellion events are stored in `game.rebellions_last_turn` and reported to the affected player in the next turn's observation (via `rebellions_last_turn` field).
+- Every star that had a rebellion this turn (whatever its outcome) is recorded for Phase 7.
 
-**Sub-Phase 5b: Production**
-- For each controlled star that did NOT rebel:
+### Phase 5 – Victory Assessment
+Runs after combat and rebellions.
+- If a player wins combat at opponent's Home Star → **immediate victory**.
+- If both capture enemy home stars on same turn → **draw**.
+- **If victory occurs:** Game ends immediately. Production (Phase 7) is skipped.
+
+### Phase 6 – Turn Counter
+- The turn counter increases by 1 (after the victory check, before production).
+
+### Phase 7 – Production
+Runs after the victory check and the turn counter increment, and only if the game has no winner.
+- For each controlled star that did NOT rebel this turn:
   - Home stars: Always produce +4 ships (immune to rebellion)
   - Non-home stars: +RU ships
   - Ships spawn at that star and add to `stationed_ships`.
-- Stars that rebelled produce NOTHING this turn.
+- A star that rebelled this turn produces NOTHING this turn, whether or not the rebels won. (A star that reverted to NPC control has no owner and so does not produce either.)
 
-**Key Design:** Rebellions are checked BEFORE production. A star must survive the rebellion check to produce ships. This prevents situations where new ships could prevent or fight in rebellions that should have already occurred.
+**Key Design:** Rebellions are checked BEFORE production. A star must not have rebelled to produce ships, so new ships can never prevent or fight in a rebellion rolled in the same turn.
 
 ## 7. NPC Rules
 ### NPC Combat

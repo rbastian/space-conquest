@@ -92,3 +92,77 @@ def test_ac1_ac2_risk_docstring_examples_match_the_formula():
             wrong.append(f"{turns} turns: docstring says {written}%, function gives {actual}%")
 
     assert wrong == []
+
+
+# --- scon-dj2: spec section 6 lists phases in the engine's order ---------------
+
+ENGINE_PHASE_ORDER = [
+    "orders",
+    "movement",
+    "combat",
+    "rebellions",
+    "victory",
+    "turn_counter",
+    "production",
+]
+
+_PHASE_HEADING = re.compile(r"^###\s+Phase\s+(\d+)\s+[–-]\s+(.+)$", re.MULTILINE)
+
+
+def _spec_section_6():
+    spec = _read("specs/space_conquest_spec.md")
+    start = spec.index("## 6. Turn Structure")
+    end = spec.index("\n## 7.", start)
+    return spec[start:end]
+
+
+def _phase_key(title):
+    t = title.lower()
+    for needle, key in (
+        ("order", "orders"),
+        ("movement", "movement"),
+        ("combat", "combat"),
+        ("rebellion", "rebellions"),
+        ("victory", "victory"),
+        ("turn counter", "turn_counter"),
+        ("production", "production"),
+    ):
+        if needle in t:
+            return key
+    return t
+
+
+def test_spec_section_6_phase_order_matches_engine():
+    headings = _PHASE_HEADING.findall(_spec_section_6())
+    numbers = [int(n) for n, _ in headings]
+    assert numbers == list(range(1, len(numbers) + 1))
+    assert [_phase_key(title) for _, title in headings] == ENGINE_PHASE_ORDER
+
+
+def test_engine_runs_phases_in_the_documented_order():
+    import src.engine.turn_executor as te
+    import src.env.game_env as ge
+
+    pre = inspect.getsource(te.TurnExecutor.execute_pre_turn_logic)
+    calls = [
+        "_move_fleets",
+        "_resolve_combat",
+        "_process_rebellions",
+        "_check_victory",
+        "game.turn += 1",
+    ]
+    positions = [pre.index(c) for c in calls]
+    assert positions == sorted(positions)
+
+    step = inspect.getsource(ge.GameEnv.step)
+    order = [
+        step.index("execute_phase_orders"),
+        step.index("execute_pre_turn_logic"),
+        step.index("execute_phase_production"),
+    ]
+    assert order == sorted(order)
+
+
+def test_spec_states_rebelled_star_does_not_produce():
+    section = _spec_section_6().lower()
+    assert "rebelled" in section and "produces nothing" in section
