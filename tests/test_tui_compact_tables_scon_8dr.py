@@ -43,7 +43,9 @@ def make_game(stars, fleets=(), turn=20, home="C"):
     ids = "ABCDEFGHIJKLMNOPQR"
     st = []
     for i, (sid, ru, ships, owner) in enumerate(stars):
-        s = Star(id=sid, name=f"Star{sid}", x=i % 12, y=i // 12, base_ru=ru, owner=owner, npc_ships=0)
+        s = Star(
+            id=sid, name=f"Star{sid}", x=i % 12, y=i // 12, base_ru=ru, owner=owner, npc_ships=0
+        )
         if owner:
             s.stationed_ships = {owner: ships}
         st.append(s)
@@ -78,7 +80,9 @@ def fleet_rows(text):
 
 
 def fleet(fid, owner, ships, o, d, dist):
-    return Fleet(id=fid, owner=owner, ships=ships, origin=o, dest=d, dist_remaining=dist, rationale=None)
+    return Fleet(
+        id=fid, owner=owner, ships=ships, origin=o, dest=d, dist_remaining=dist, rationale=None
+    )
 
 
 # --- Criterion 1: StarsTable ---
@@ -94,7 +98,13 @@ def test_criterion_1_stars_header_and_spec_example_rows():
 
 def test_criterion_1_stars_home_first_then_alphabetical():
     g = make_game(
-        [("A", 1, 1, "p1"), ("B", 2, 2, "p1"), ("D", 3, 3, "p1"), ("E", 1, 4, "p1"), ("C", 4, 7, "p1")],
+        [
+            ("A", 1, 1, "p1"),
+            ("B", 2, 2, "p1"),
+            ("D", 3, 3, "p1"),
+            ("E", 1, 4, "p1"),
+            ("C", 4, 7, "p1"),
+        ],
         home="D",
     )
     rows = star_rows(capture(StarsTable(), g, "p1"))

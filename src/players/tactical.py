@@ -159,9 +159,7 @@ def find_safest_route(
         hops=list(best_to_dest.hops),
         total_turns=best_to_dest.total_turns,
         survival_prob=best_to_dest.survival_prob,
-        combat_waypoints=[
-            hop for hop in best_to_dest.hops[:-1] if stars_by_id[hop].owner != "me"
-        ],
+        combat_waypoints=[hop for hop in best_to_dest.hops[:-1] if stars_by_id[hop].owner != "me"],
     )
 
 
@@ -334,7 +332,9 @@ def compute_tactical_summary(obs: PlayerObservation) -> dict[str, Any]:
     expansion_scored.sort(key=lambda item: item[:2])
     expansion_candidates = [item[2] for item in expansion_scored]
 
-    opp_corner = _infer_opposite_corner(obs, stars_by_id) if obs.home_placement == "corners" else None
+    opp_corner = (
+        _infer_opposite_corner(obs, stars_by_id) if obs.home_placement == "corners" else None
+    )
     home_cand_scored: list[tuple[int, int, str, dict[str, Any]]] = []
     for star in unvisited:
         if opp_corner is None:

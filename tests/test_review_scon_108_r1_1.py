@@ -22,9 +22,7 @@ def _game():
 
 def test_human_attacking_gemini_sees_defender_name():
     game = _game()
-    battle = CombatEvent(
-        "B", "Rigel", "pvp", "p2", "p1", 10, 4, "attacker", 8, 0, 2, 4, "p1", "p2"
-    )
+    battle = CombatEvent("B", "Rigel", "pvp", "p2", "p1", 10, 4, "attacker", 8, 0, 2, 4, "p1", "p2")
     panel = Mock()
     TerminalPanel.add_combat_report(panel, battle, game, "p2")
     report = " ".join(call.args[0] for call in panel.write.call_args_list)
@@ -34,9 +32,7 @@ def test_human_attacking_gemini_sees_defender_name():
 
 def test_ac1_failed_human_attack_on_gemini_names_defender():
     game = _game()
-    battle = CombatEvent(
-        "B", "Rigel", "pvp", "p2", "p1", 4, 10, "defender", 0, 7, 4, 3, "p1", "p1"
-    )
+    battle = CombatEvent("B", "Rigel", "pvp", "p2", "p1", 4, 10, "defender", 0, 7, 4, 3, "p1", "p1")
     report = DisplayManager()._format_combat_narrative(battle, "p2", game)
     assert "Admiral Hydrogen " in report and "(P1)" in report
     assert "defending forces" not in report

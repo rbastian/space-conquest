@@ -70,6 +70,5 @@ def test_reviewer_never_sees_a_digest_that_mixes_two_games(tmp_path, first_game_
         for section in sections:
             body = section.split(":\n", 1)[1]
             assert body.rstrip("\n") in {d.rstrip("\n") for d in clean}, (
-                "reviewer got a digest that is not the digest of any single game:\n"
-                + body[:600]
+                "reviewer got a digest that is not the digest of any single game:\n" + body[:600]
             )
