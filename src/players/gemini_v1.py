@@ -139,30 +139,32 @@ class GeminiV1Player:
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         self._turn = TurnTelemetry(self.usage_stats())
-        self.plan = prune_expired_intents(self.plan, obs.turn)
         try:
-            orders = self._play_turn(obs)
-        except (
-            errors.APIError,
-            httpx.HTTPError,
-            httpx2.HTTPError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            OverflowError,
-            RecursionError,
-        ) as exc:
-            self._usage["errors"] += 1
-            if isinstance(exc, errors.APIError) and _is_fatal(exc):
-                raise FatalProviderError(
-                    f"gemini:v1 fatal API error on turn {obs.turn}: {exc}"
-                ) from exc
-            logger.warning("Gemini turn %s failed: %s", obs.turn, exc)
-            orders = []
-        if self._memory is not None:
-            self._memory.record(obs, orders)
-        self._turn.finish()
-        return orders
+            self.plan = prune_expired_intents(self.plan, obs.turn)
+            try:
+                orders = self._play_turn(obs)
+            except (
+                errors.APIError,
+                httpx.HTTPError,
+                httpx2.HTTPError,
+                ValueError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+                RecursionError,
+            ) as exc:
+                self._usage["errors"] += 1
+                if isinstance(exc, errors.APIError) and _is_fatal(exc):
+                    raise FatalProviderError(
+                        f"gemini:v1 fatal API error on turn {obs.turn}: {exc}"
+                    ) from exc
+                logger.warning("Gemini turn %s failed: %s", obs.turn, exc)
+                orders = []
+            if self._memory is not None:
+                self._memory.record(obs, orders)
+            return orders
+        finally:
+            self._turn.finish()
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
         message = build_user_message(obs, self.plan, self._memory)

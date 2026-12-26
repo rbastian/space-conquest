@@ -167,17 +167,19 @@ class ClaudeV1Player:
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         """Execute up to `max_tool_rounds` of tactical tool use and return legal turn orders."""
         self._turn = TurnTelemetry(self.usage_stats())
-        self.plan = prune_expired_intents(self.plan, obs.turn)
         try:
-            orders = self._play_turn(obs)
-        except (ValueError, TypeError) as exc:
-            self._errors += 1
-            logger.warning("Malformed Anthropic reply on turn %s: %s", obs.turn, exc)
-            orders = []
-        if self._memory is not None:
-            self._memory.record(obs, orders)
-        self._turn.finish()
-        return orders
+            self.plan = prune_expired_intents(self.plan, obs.turn)
+            try:
+                orders = self._play_turn(obs)
+            except (ValueError, TypeError) as exc:
+                self._errors += 1
+                logger.warning("Malformed Anthropic reply on turn %s: %s", obs.turn, exc)
+                orders = []
+            if self._memory is not None:
+                self._memory.record(obs, orders)
+            return orders
+        finally:
+            self._turn.finish()
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
         prefix, body = build_user_message_parts(obs, self.plan, self._memory)
