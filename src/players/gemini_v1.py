@@ -26,6 +26,7 @@ from .llm_v1_common import (
     FinalizedTurn,
     Plan,
     TurnMemory,
+    TurnTelemetry,
     build_system_prompt,
     build_user_message,
     prune_expired_intents,
@@ -63,8 +64,10 @@ class GeminiV1Player:
         max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
         lessons: Sequence[str] | None = None,
         memory: bool = False,
+        thoughts: bool = False,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
+        self.thoughts = thoughts
         self.memory = memory
         self._memory = TurnMemory() if memory else None
         self.model = resolve_model(model)
@@ -94,6 +97,8 @@ class GeminiV1Player:
             ],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
+        if thoughts:
+            self._config.thinking_config = types.ThinkingConfig(include_thoughts=True)
         self._usage = {
             "calls": 0,
             "errors": 0,
@@ -102,7 +107,7 @@ class GeminiV1Player:
             "cached_input_tokens": 0,
             "reasoning_tokens": 0,
         }
-        self._usage_before_turn = self.usage_stats()
+        self._turn = TurnTelemetry(self.usage_stats())
 
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         self.plan = Plan()
@@ -117,12 +122,7 @@ class GeminiV1Player:
         return self._usage.copy()
 
     def last_turn_meta(self) -> dict[str, Any]:
-        tokens = {
-            key: total - self._usage_before_turn[key]
-            for key, total in self._usage.items()
-            if key.endswith("_tokens")
-        }
-        meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
+        meta = {"plan": asdict(self.plan), **self._turn.meta(self.thoughts)}
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
         if self._memory is not None:
@@ -138,30 +138,33 @@ class GeminiV1Player:
         self._usage["reasoning_tokens"] += getattr(usage, "thoughts_token_count", None) or 0
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
-        self._usage_before_turn = self.usage_stats()
-        self.plan = prune_expired_intents(self.plan, obs.turn)
+        self._turn = TurnTelemetry(self.usage_stats())
         try:
-            orders = self._play_turn(obs)
-        except (
-            errors.APIError,
-            httpx.HTTPError,
-            httpx2.HTTPError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            OverflowError,
-            RecursionError,
-        ) as exc:
-            self._usage["errors"] += 1
-            if isinstance(exc, errors.APIError) and _is_fatal(exc):
-                raise FatalProviderError(
-                    f"gemini:v1 fatal API error on turn {obs.turn}: {exc}"
-                ) from exc
-            logger.warning("Gemini turn %s failed: %s", obs.turn, exc)
-            orders = []
-        if self._memory is not None:
-            self._memory.record(obs, orders)
-        return orders
+            self.plan = prune_expired_intents(self.plan, obs.turn)
+            try:
+                orders = self._play_turn(obs)
+            except (
+                errors.APIError,
+                httpx.HTTPError,
+                httpx2.HTTPError,
+                ValueError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+                RecursionError,
+            ) as exc:
+                self._usage["errors"] += 1
+                if isinstance(exc, errors.APIError) and _is_fatal(exc):
+                    raise FatalProviderError(
+                        f"gemini:v1 fatal API error on turn {obs.turn}: {exc}"
+                    ) from exc
+                logger.warning("Gemini turn %s failed: %s", obs.turn, exc)
+                orders = []
+            if self._memory is not None:
+                self._memory.record(obs, orders)
+            return orders
+        finally:
+            self._turn.finish()
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
         message = build_user_message(obs, self.plan, self._memory)
@@ -170,15 +173,23 @@ class GeminiV1Player:
         for round_number in range(1, self.max_tool_rounds + 1):
             last = round_number == self.max_tool_rounds
             self._usage["calls"] += 1
-            response: types.GenerateContentResponse = self._client.models.generate_content(
-                model=self.model, contents=contents, config=self._config
-            )
+            with self._turn.time_call():
+                response: types.GenerateContentResponse = self._client.models.generate_content(
+                    model=self.model, contents=contents, config=self._config
+                )
             self._record_usage(getattr(response, "usage_metadata", None))
+            self._turn.record_tokens(self.usage_stats())
             if not isinstance(response.candidates, list) or not response.candidates:
                 raise ValueError("Missing Gemini candidates")
             content = response.candidates[0].content
             if content is None or not isinstance(content.parts, list) or not content.parts:
                 raise ValueError("Missing Gemini content parts")
+
+            for part in content.parts:
+                if part.function_call and part.function_call.name:
+                    self._turn.tools[part.function_call.name] += 1
+                if self.thoughts and part.thought and part.text:
+                    self._turn.thoughts.append(part.text)
 
             # Replay the complete model turn, including thought signatures on any part.
             contents.append(content)

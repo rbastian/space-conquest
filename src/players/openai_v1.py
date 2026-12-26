@@ -7,10 +7,11 @@ import logging
 import os
 from collections.abc import Sequence
 from dataclasses import asdict
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
 import openai
 from openai.types.responses import FunctionToolParam, Response, ResponseInputParam, ResponseUsage
+from openai.types.shared_params import Reasoning
 
 from ..env.observation import PlayerObservation
 from ..learn.lessons import lessons_hash
@@ -23,6 +24,7 @@ from .llm_v1_common import (
     FinalizedTurn,
     Plan,
     TurnMemory,
+    TurnTelemetry,
     build_system_prompt,
     build_user_message,
     prune_expired_intents,
@@ -34,6 +36,10 @@ from .llm_v1_common import (
 from .openai_common import DEFAULT_MODEL_ALIAS, resolve_model
 
 logger = logging.getLogger(__name__)
+
+
+class _RequestOptions(TypedDict, total=False):
+    reasoning: Reasoning
 
 
 def _is_fatal(exc: openai.OpenAIError) -> bool:
@@ -57,8 +63,10 @@ class OpenAIV1Player:
         max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
         lessons: Sequence[str] | None = None,
         memory: bool = False,
+        thoughts: bool = False,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
+        self.thoughts = thoughts
         self.memory = memory
         self._memory = TurnMemory() if memory else None
         self.model = resolve_model(model)
@@ -86,7 +94,7 @@ class OpenAIV1Player:
             "cached_input_tokens": 0,
             "reasoning_tokens": 0,
         }
-        self._usage_before_turn = self.usage_stats()
+        self._turn = TurnTelemetry(self.usage_stats())
 
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         self.plan = Plan()
@@ -101,12 +109,7 @@ class OpenAIV1Player:
         return self._usage.copy()
 
     def last_turn_meta(self) -> dict[str, Any]:
-        tokens = {
-            key: total - self._usage_before_turn[key]
-            for key, total in self._usage.items()
-            if key.endswith("_tokens")
-        }
-        meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
+        meta = {"plan": asdict(self.plan), **self._turn.meta(self.thoughts)}
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
         if self._memory is not None:
@@ -124,30 +127,34 @@ class OpenAIV1Player:
         self._usage["reasoning_tokens"] += getattr(outputs, "reasoning_tokens", 0) or 0
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
-        self._usage_before_turn = self.usage_stats()
-        self.plan = prune_expired_intents(self.plan, obs.turn)
+        self._turn = TurnTelemetry(self.usage_stats())
         try:
-            orders = self._play_turn(obs)
-        except (
-            openai.OpenAIError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            OverflowError,
-            RecursionError,
-        ) as exc:
-            self._usage["errors"] += 1
-            if isinstance(exc, openai.OpenAIError) and _is_fatal(exc):
-                raise FatalProviderError(
-                    f"openai:v1 fatal API error on turn {obs.turn}: {exc}"
-                ) from exc
-            logger.warning("OpenAI turn %s failed: %s", obs.turn, exc)
-            orders = []
-        if self._memory is not None:
-            self._memory.record(obs, orders)
-        return orders
+            self.plan = prune_expired_intents(self.plan, obs.turn)
+            try:
+                orders = self._play_turn(obs)
+            except (
+                openai.OpenAIError,
+                ValueError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+                RecursionError,
+            ) as exc:
+                self._usage["errors"] += 1
+                if isinstance(exc, openai.OpenAIError) and _is_fatal(exc):
+                    raise FatalProviderError(
+                        f"openai:v1 fatal API error on turn {obs.turn}: {exc}"
+                    ) from exc
+                logger.warning("OpenAI turn %s failed: %s", obs.turn, exc)
+                orders = []
+            if self._memory is not None:
+                self._memory.record(obs, orders)
+            return orders
+        finally:
+            self._turn.finish()
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
+        options: _RequestOptions = {"reasoning": {"summary": "auto"}} if self.thoughts else {}
         previous_id = None
         inputs: ResponseInputParam = [
             {"role": "user", "content": build_user_message(obs, self.plan, self._memory)}
@@ -156,14 +163,24 @@ class OpenAIV1Player:
         for round_number in range(1, self.max_tool_rounds + 1):
             last = round_number == self.max_tool_rounds
             self._usage["calls"] += 1
-            response: Response = self._client.responses.create(
-                model=self.model,
-                instructions=self._instructions,
-                tools=self._tools,
-                input=inputs,
-                previous_response_id=previous_id,
-            )
+            with self._turn.time_call():
+                response: Response = self._client.responses.create(
+                    model=self.model,
+                    instructions=self._instructions,
+                    tools=self._tools,
+                    input=inputs,
+                    previous_response_id=previous_id,
+                    **options,
+                )
             self._record_usage(response.usage)
+            self._turn.record_tokens(self.usage_stats())
+            for item in response.output or []:
+                if item.type == "function_call" and item.name:
+                    self._turn.tools[item.name] += 1
+                elif self.thoughts and item.type == "reasoning":
+                    self._turn.thoughts.extend(
+                        summary.text for summary in item.summary if summary.text
+                    )
             if response.error or response.status not in (None, "completed"):
                 raise ValueError(f"Unsuccessful response ({response.status})")
             if not response.id or not isinstance(response.output, list) or not response.output:

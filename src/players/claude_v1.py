@@ -24,6 +24,7 @@ from .llm_v1_common import (
     FinalizedTurn,
     Plan,
     TurnMemory,
+    TurnTelemetry,
     build_system_prompt,
     build_user_message_parts,
     prune_expired_intents,
@@ -91,8 +92,10 @@ class ClaudeV1Player:
         max_tool_rounds: int = DEFAULT_TOOL_ROUNDS,
         lessons: Sequence[str] | None = None,
         memory: bool = False,
+        thoughts: bool = False,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
+        self.thoughts = thoughts
         self.memory = memory
         self._memory = TurnMemory() if memory else None
 
@@ -123,7 +126,7 @@ class ClaudeV1Player:
         self._cache_creation_input_tokens: int = 0
         self._cache_read_input_tokens: int = 0
         self._output_tokens: int = 0
-        self._usage_before_turn = self.usage_stats()
+        self._turn = TurnTelemetry(self.usage_stats())
 
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         """Clear the Plan and rolling memory for a fresh match."""
@@ -144,12 +147,7 @@ class ClaudeV1Player:
 
     def last_turn_meta(self) -> dict[str, Any]:
         """Return the current memory and token totals across this turn's calls."""
-        tokens = {
-            key: total - self._usage_before_turn[key]
-            for key, total in self.usage_stats().items()
-            if key.endswith("_tokens")
-        }
-        meta: dict[str, Any] = {"plan": asdict(self.plan), **tokens}
+        meta = {"plan": asdict(self.plan), **self._turn.meta(self.thoughts)}
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
         if self._memory is not None:
@@ -168,17 +166,20 @@ class ClaudeV1Player:
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         """Execute up to `max_tool_rounds` of tactical tool use and return legal turn orders."""
-        self._usage_before_turn = self.usage_stats()
-        self.plan = prune_expired_intents(self.plan, obs.turn)
+        self._turn = TurnTelemetry(self.usage_stats())
         try:
-            orders = self._play_turn(obs)
-        except (ValueError, TypeError) as exc:
-            self._errors += 1
-            logger.warning("Malformed Anthropic reply on turn %s: %s", obs.turn, exc)
-            orders = []
-        if self._memory is not None:
-            self._memory.record(obs, orders)
-        return orders
+            self.plan = prune_expired_intents(self.plan, obs.turn)
+            try:
+                orders = self._play_turn(obs)
+            except (ValueError, TypeError) as exc:
+                self._errors += 1
+                logger.warning("Malformed Anthropic reply on turn %s: %s", obs.turn, exc)
+                orders = []
+            if self._memory is not None:
+                self._memory.record(obs, orders)
+            return orders
+        finally:
+            self._turn.finish()
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
         prefix, body = build_user_message_parts(obs, self.plan, self._memory)
@@ -204,14 +205,15 @@ class ClaudeV1Player:
 
             self._calls += 1
             try:
-                response = self._client.messages.create(
-                    model=self.model,
-                    max_tokens=DEFAULT_MAX_TOKENS,
-                    system=self._system_blocks,
-                    messages=request_messages,
-                    tools=self._tools,
-                    tool_choice={"type": "auto"},
-                )
+                with self._turn.time_call():
+                    response = self._client.messages.create(
+                        model=self.model,
+                        max_tokens=DEFAULT_MAX_TOKENS,
+                        system=self._system_blocks,
+                        messages=request_messages,
+                        tools=self._tools,
+                        tool_choice={"type": "auto"},
+                    )
             except anthropic.APIError as exc:
                 self._errors += 1
                 status = getattr(exc, "status_code", None)
@@ -226,6 +228,7 @@ class ClaudeV1Player:
                 return []
 
             self._record_usage(getattr(response, "usage", None))
+            self._turn.record_tokens(self.usage_stats())
 
             content = getattr(response, "content", None)
             if not isinstance(content, list):
@@ -236,6 +239,10 @@ class ClaudeV1Player:
                 return []
 
             tool_blocks = [b for b in content if _block_attr(b, "type") == "tool_use"]
+            for block in tool_blocks:
+                name = _block_attr(block, "name")
+                if isinstance(name, str):
+                    self._turn.tools[name] += 1
             if not tool_blocks:
                 if content and not nudged and not is_last_round:
                     nudged = True
