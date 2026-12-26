@@ -683,12 +683,14 @@ def test_criterion_8_missing_usage_fields_count_as_zero():
     }
 
 
-def test_criterion_8_last_turn_meta_has_the_plan_and_this_turns_tokens():
+def test_criterion_8_last_turn_meta_has_the_plan_and_this_turns_tokens(monkeypatch):
     player, client, _ = play(finalize(tokens=usage(100, 10, cached=40, thoughts=5)))
     client.replies += [
         route(tokens=usage(7, 3, cached=2, thoughts=1)),
         finalize(plan=plan_payload("hold"), tokens=usage(5, 2, cached=1, thoughts=1)),
     ]
+    ticks = iter([0.0, 0.1, 0.3, 0.4, 0.7, 0.8])
+    monkeypatch.setattr(common, "time", SimpleNamespace(monotonic=ticks.__next__))
     player.get_orders(board(turn=4))
 
     meta = player.last_turn_meta()
@@ -699,6 +701,25 @@ def test_criterion_8_last_turn_meta_has_the_plan_and_this_turns_tokens():
         "output_tokens": 5,
         "cached_input_tokens": 3,
         "reasoning_tokens": 2,
+        "turn_seconds": 0.8,
+        "calls": 2,
+        "tool_calls": {"find_route": 1, "finalize_turn": 1},
+        "call_usage": [
+            {
+                "seconds": 0.2,
+                "input_tokens": 7,
+                "output_tokens": 3,
+                "cached_input_tokens": 2,
+                "reasoning_tokens": 1,
+            },
+            {
+                "seconds": 0.3,
+                "input_tokens": 5,
+                "output_tokens": 2,
+                "cached_input_tokens": 1,
+                "reasoning_tokens": 1,
+            },
+        ],
     }
     assert meta["plan"]["strategy"] == "hold"
 
