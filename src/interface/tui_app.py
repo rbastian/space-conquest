@@ -300,7 +300,9 @@ class SpaceConquestTUI(App):
         self.thinking = Static(id="thinking", markup=False)
         self.thinking.display = False
         self.result = VerticalScroll(Static(markup=False), id="result")
-        self.result.border_subtitle = "Press any key to exit or use ↑/↓, PgUp/PgDn, Home/End to scroll"
+        self.result.border_subtitle = (
+            "Press any key to exit or use ↑/↓, PgUp/PgDn, Home/End to scroll"
+        )
         self.result.display = False
         self.game = game
         self.player_id = player_id
@@ -420,7 +422,9 @@ class SpaceConquestTUI(App):
             outcome = f"{winner} wins by capturing the enemy home star!"
         else:
             outcome = f"Turn cap ({turns}) reached without a winner."
-        heading = f"CONQUEST COMPLETE\n{outcome}\nGame Duration: {turns} turns     Seed: {game.seed}"
+        heading = (
+            f"CONQUEST COMPLETE\n{outcome}\nGame Duration: {turns} turns     Seed: {game.seed}"
+        )
         stats = self.display_manager.format_statistics(game)
         final_map = self.display_manager.format_final_map(game)
         # Lead with the deciding battles on conquest and the standings at the turn cap.

@@ -70,7 +70,8 @@ class GreedyExpansionBot:
         if obs.home_placement == "random":
             home = stars_by_id[obs.home_star]
             candidates = {
-                s.id for s in obs.stars
+                s.id
+                for s in obs.stars
                 if not s.visited
                 and chebyshev_distance(home.x, home.y, s.x, s.y) >= RANDOM_HOME_MIN_DISTANCE
             }

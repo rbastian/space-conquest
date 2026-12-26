@@ -103,4 +103,3 @@ def test_game_end_reports_the_home_star_battle(monkeypatch, capsys):
     shown = capsys.readouterr().out + "\n".join(end_screens)
     assert "CONQUEST COMPLETE" in shown
     assert "HOME STAR BATTLE" in shown, f"the deciding battle is never reported:\n{shown}"
-
