@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections import deque
-from collections.abc import Sequence
+import time
+from collections import Counter, deque
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +40,61 @@ MIN_TOOL_ROUNDS = 1
 DEFAULT_TOOL_ROUNDS = 3
 MAX_TOOL_ROUNDS = 5
 FINALIZE_NUDGE = "Please call finalize_turn now with your orders."
+
+
+THOUGHTS_CAP = 8_000
+
+
+class TurnTelemetry:
+    """Measure one turn, taking token deltas from the player's cumulative usage."""
+
+    def __init__(self, usage: dict[str, int]) -> None:
+        self._start = time.monotonic()
+        self._previous = {k: v for k, v in usage.items() if k.endswith("_tokens")}
+        self._calls: list[dict[str, float]] = []
+        self.tools: Counter[str] = Counter()
+        self.thoughts: list[str] = []
+        self._seconds = 0.0
+
+    @contextmanager
+    def time_call(self) -> Generator[None, None, None]:
+        start = time.monotonic()
+        try:
+            yield
+        finally:
+            # A failed request still consumes time but reports no tokens.
+            seconds = round(time.monotonic() - start, 3)
+            self._calls.append({"seconds": seconds, **dict.fromkeys(self._previous, 0)})
+
+    def record_tokens(self, usage: dict[str, int]) -> None:
+        for key, previous in self._previous.items():
+            self._calls[-1][key] = usage[key] - previous
+            self._previous[key] = usage[key]
+
+    def finish(self) -> None:
+        elapsed = round(time.monotonic() - self._start, 3)
+        # Independently rounded calls can add up to more than the rounded turn.
+        total = sum(call["seconds"] for call in self._calls)
+        self._seconds = max(elapsed, round(total, 3))
+        if self._seconds < total:
+            self._seconds = round(self._seconds + 0.001, 3)
+
+    def meta(self, include_thoughts: bool) -> dict[str, Any]:
+        meta: dict[str, Any] = {
+            key: sum(call[key] for call in self._calls) for key in self._previous
+        }
+        meta.update(
+            turn_seconds=self._seconds,
+            calls=len(self._calls),
+            tool_calls=dict(self.tools),
+            call_usage=self._calls,
+        )
+        if include_thoughts:
+            text = "\n---\n".join(self.thoughts)
+            if len(text) > THOUGHTS_CAP:
+                text = text[:THOUGHTS_CAP] + "\n[truncated]"
+            meta["thoughts"] = text
+        return meta
 
 
 def build_system_prompt(lessons: Sequence[str] | None, *, memory: bool = False) -> str:

@@ -9,7 +9,7 @@ from ..learn.lessons import load_lessons
 from .bots import GreedyExpansionBot, PassiveBot
 
 HUMAN_SPEC = "human"
-V1_SUFFIXES = (":lessons", ":memory")
+V1_SUFFIXES = (":lessons", ":memory", ":thoughts")
 
 ControllerBuilder = Callable[[str, int], Controller]
 
@@ -85,7 +85,7 @@ def _build_greedy(spec: str, seed: int) -> Controller:
     return GreedyExpansionBot(seed=seed)
 
 
-def _split_v1_suffixes(spec: str) -> tuple[str, list[str] | None, bool]:
+def _split_v1_suffixes(spec: str) -> tuple[str, list[str] | None, bool, bool]:
     base = spec
     seen = set()
     while base.endswith(V1_SUFFIXES):
@@ -93,13 +93,13 @@ def _split_v1_suffixes(spec: str) -> tuple[str, list[str] | None, bool]:
         if suffix in seen:
             raise ValueError(f"Controller spec '{spec}' repeats :{suffix}.")
         seen.add(suffix)
-    return base, load_lessons() if "lessons" in seen else None, "memory" in seen
+    return base, load_lessons() if "lessons" in seen else None, "memory" in seen, "thoughts" in seen
 
 
 def _build_claude_v0(spec: str, _seed: int) -> Controller:
     if spec.endswith(V1_SUFFIXES):
         raise ValueError(
-            f"Controller spec '{spec}': claude:v0 does not support :lessons or :memory; "
+            f"Controller spec '{spec}': claude:v0 does not support :lessons, :memory or :thoughts; "
             "use claude:v1, openai:v1 or gemini:v1."
         )
     if spec == "claude:v0":
@@ -119,37 +119,37 @@ def _build_claude_v0(spec: str, _seed: int) -> Controller:
 def _build_claude_v1(spec: str, _seed: int) -> Controller:
     from .claude_v1 import ClaudeV1Player
 
-    base, lessons, memory = _split_v1_suffixes(spec)
+    base, lessons, memory, thoughts = _split_v1_suffixes(spec)
     if base == "claude:v1":
-        return ClaudeV1Player(lessons=lessons, memory=memory)
+        return ClaudeV1Player(lessons=lessons, memory=memory, thoughts=thoughts)
     model = base.removeprefix("claude:v1:")
     if not model.strip():
         raise _unknown_spec_error(spec)
-    return ClaudeV1Player(model=model, lessons=lessons, memory=memory)
+    return ClaudeV1Player(model=model, lessons=lessons, memory=memory, thoughts=thoughts)
 
 
 def _build_openai_v1(spec: str, _seed: int) -> Controller:
     from .openai_v1 import OpenAIV1Player
 
-    base, lessons, memory = _split_v1_suffixes(spec)
+    base, lessons, memory, thoughts = _split_v1_suffixes(spec)
     if base == "openai:v1":
-        return OpenAIV1Player(lessons=lessons, memory=memory)
+        return OpenAIV1Player(lessons=lessons, memory=memory, thoughts=thoughts)
     model = base.removeprefix("openai:v1:")
     if not model.strip():
         raise _unknown_spec_error(spec)
-    return OpenAIV1Player(model=model, lessons=lessons, memory=memory)
+    return OpenAIV1Player(model=model, lessons=lessons, memory=memory, thoughts=thoughts)
 
 
 def _build_gemini_v1(spec: str, _seed: int) -> Controller:
     from .gemini_v1 import GeminiV1Player
 
-    base, lessons, memory = _split_v1_suffixes(spec)
+    base, lessons, memory, thoughts = _split_v1_suffixes(spec)
     if base == "gemini:v1":
-        return GeminiV1Player(lessons=lessons, memory=memory)
+        return GeminiV1Player(lessons=lessons, memory=memory, thoughts=thoughts)
     model = base.removeprefix("gemini:v1:")
     if not model.strip():
         raise _unknown_spec_error(spec)
-    return GeminiV1Player(model=model, lessons=lessons, memory=memory)
+    return GeminiV1Player(model=model, lessons=lessons, memory=memory, thoughts=thoughts)
 
 
 register_controller("bot:passive", _build_passive)
