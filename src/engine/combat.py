@@ -461,3 +461,75 @@ def _resolve_player_combat(game: Game, star: Star) -> CombatEvent | None:
         control_after=control_after,
         simultaneous=simultaneous,
     )
+
+
+# --- CONTRACT (scon-dfw): N-owner combat at one star --------------------------
+# Written by the planner; the engine piece implements resolve_star_battle and
+# makes process_combat use it. Other pieces only read CombatEvent dicts.
+
+
+@dataclass(frozen=True)
+class Duel:
+    """One two-sided fight inside a star battle (today's resolve_combat rule).
+
+    attacker / defender: seat ids, or "npc" for the NPC garrison (only ever the
+    defender). attacker_ships / defender_ships: forces entering the duel.
+    result: resolve_combat(attacker_ships, defender_ships).
+    """
+
+    attacker: str
+    defender: str
+    attacker_ships: int
+    defender_ships: int
+    result: CombatResult
+
+
+@dataclass(frozen=True)
+class BattleOutcome:
+    """Result of every duel at one star.
+
+    duels: in the order fought.
+    survivor: the side left holding the star: a seat id, "npc", or None when
+        everything was destroyed (or nobody was there).
+    survivor_ships: ships left with the survivor (0 when survivor is None).
+    """
+
+    duels: tuple[Duel, ...]
+    survivor: str | None
+    survivor_ships: int
+
+
+def resolve_star_battle(
+    holder: str | None,
+    holder_ships: int,
+    attackers: dict[str, int],
+    seat_order: tuple[str, ...] = ("p1", "p2", "p3", "p4"),
+) -> BattleOutcome:
+    """Resolve one star's battle, pairwise.
+
+    holder: the star owner's seat (garrison ``holder_ships`` > 0), "npc" (NPC
+        garrison ``holder_ships`` > 0), or None (no garrison).
+    attackers: seat -> combined arriving force (> 0) of every OTHER owner
+        present. Entries with 0 ships are ignored.
+
+    Player holder (or None): attackers fight the holder one at a time, largest
+    first, ties broken by ``seat_order``. Each duel is resolve_combat(attacker,
+    holder); the winner becomes the holder for the next duel. If the holder is
+    destroyed, or there was none, the largest remaining attacker (seat order on
+    ties) becomes the holder without fighting and the rest fight it in order.
+
+    Labels (2-player event compatibility): in a duel with a real holder the
+    holder is the ``defender``. In a duel between two fresh sides (no holder,
+    or the holder was just destroyed) the side earlier in ``seat_order`` is
+    labelled ``attacker`` and the other ``defender``, as today's simultaneous
+    arrival rule (p1 attacks p2). resolve_combat is symmetric, so labels never
+    change ship counts.
+
+    NPC holder (2-player compatibility, see the plan notes): the attackers
+    first resolve among themselves exactly as above with no holder; then the
+    surviving attacker, if any, fights the NPC (attacker = that seat,
+    defender = "npc"). This is today's "PvP first, then winner vs NPC" order.
+
+    With 2 owners this reproduces today's process_combat results exactly.
+    """
+    raise NotImplementedError("scon-dfw engine piece")

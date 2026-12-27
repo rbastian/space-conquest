@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from ..engine.diplomacy import OutgoingMessage
 from ..models.order import Order
 from .observation import PlayerObservation
 
@@ -19,3 +20,20 @@ class Controller(Protocol):
     """
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]: ...
+
+
+# --- CONTRACT (scon-dfw): diplomacy hook --------------------------------------
+# Controllers that talk (humans, LLM v1 players) also implement
+#     pop_outgoing_messages(self) -> list[OutgoingMessage]
+# returning the messages produced since the last call (normally during the
+# get_orders call of this turn) and clearing them. Bots do not implement it.
+# Turn loops call collect_outgoing_messages(controller) right after get_orders
+# and pass the result to submit_messages (or GameEnv.step(messages=...)).
+
+
+def collect_outgoing_messages(controller: object) -> list[OutgoingMessage]:
+    """Return ``controller.pop_outgoing_messages()`` as a list, or [] if it has no such hook.
+
+    Implemented by the engine piece. Never raises because the hook is missing.
+    """
+    raise NotImplementedError("scon-dfw engine piece")
