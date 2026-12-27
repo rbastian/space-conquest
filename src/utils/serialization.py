@@ -86,6 +86,7 @@ def _serialize_game(game: Game) -> dict[str, Any]:
     return {
         "seed": game.seed,
         "home_placement": game.home_placement,
+        "corner_assignments": game.corner_assignments,
         "turn": game.turn,
         "stars": [_serialize_star(s) for s in game.stars],
         "fleets": [_serialize_fleet(f) for f in game.fleets],
@@ -117,9 +118,13 @@ def _deserialize_game(data: dict[str, Any]) -> Game:
         _restore_rng(rng, data["rng_state"])
 
     # Create game object
+    corners = data.get("corner_assignments")
     game = Game(
         seed=data["seed"],
         home_placement=data.get("home_placement", "corners"),
+        corner_assignments=(
+            {seat: (x, y) for seat, (x, y) in corners.items()} if corners is not None else None
+        ),
         turn=data["turn"],
         stars=[_deserialize_star(s) for s in data["stars"]],
         fleets=[_deserialize_fleet(f) for f in data["fleets"]],
