@@ -142,7 +142,9 @@ def _check_observation(game: Game, seat: str) -> None:
         _expected_star(game, s, seat) for s in sorted(game.stars, key=lambda s: s.id)
     ]
     assert list(obs.fleets) == [
-        ObservedFleet(f.id, f.ships, f.origin, f.dest, f.dist_remaining, game.turn + f.dist_remaining)
+        ObservedFleet(
+            f.id, f.ships, f.origin, f.dest, f.dist_remaining, game.turn + f.dist_remaining
+        )
         for f in game.fleets
         if f.owner == seat
     ]

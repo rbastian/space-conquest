@@ -13,7 +13,6 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -184,36 +183,15 @@ def _event_tuple(e) -> tuple:
     )
 
 
-def _lone_npc_win(trace: TurnTrace, seat: str) -> bool:
-    """True when ``seat`` alone beat an NPC star with losses this turn.
-
-    scon-wez: the engine charges those losses to ``ships_lost_combat`` twice.
-    The ledger properties skip only that seat's ``ships_lost_combat`` check in
-    the combat phase of such a turn, so they hold whether or not scon-wez is
-    fixed (the xfail case below pins the bug). The seat's ships themselves are
-    still checked against the spec by ``test_combat_events_follow_spec``.
-    Remove this exclusion when scon-wez is fixed.
-    """
-    return any(
-        e.combat_type == "npc"
-        and e.winner == "attacker"
-        and e.attacker == seat
-        and e.attacker_losses > 0
-        for e in trace.combat_events
-    )
-
-
 def _run(setup: _Setup) -> TurnTrace:
     return step_turn(setup.game, setup.orders)
 
 
-# --- known engine bugs ----------------------------------------------------
+# --- engine bugs found by these properties ---------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True, reason="scon-wez: lone seat beating an NPC star is charged its losses twice"
-)
 def test_npc_win_records_losses_once() -> None:
+    """scon-wez (fixed): a lone seat beating an NPC star is charged its losses once."""
     game = generate_map(1)
     star = game.stars[5]
     star.owner, star.npc_ships = None, 2
@@ -249,8 +227,6 @@ def test_ship_ledger_per_phase(setup: _Setup) -> None:
                 assert d >= 0, (phase, seat, key)
                 if phase not in owner_of[key]:
                     assert d == 0, (phase, seat, key, d)
-            if phase == "combat" and _lone_npc_win(trace, seat):
-                continue  # scon-wez: ships_lost_combat is double-counted here
             expected = delta["ships_produced"] - sum(delta[k] for k in _COUNTERS)
             actual = total_ships(cur, seat) - total_ships(prev, seat)
             assert actual == expected, (phase, seat, actual, expected)
@@ -283,8 +259,6 @@ def test_combat_events_follow_spec(setup: _Setup) -> None:
         assert e.defender_survivors == e.defender_ships - e.defender_losses
         assert e.attacker != "combined" or e.combat_type == "npc"
     for seat in SEATS:
-        if _lone_npc_win(trace, seat):
-            continue  # scon-wez: ships_lost_combat is double-counted here
         gone = total_ships(pre, seat) - total_ships(post, seat)
         recorded = post.ships_lost_combat[seat] - pre.ships_lost_combat[seat]
         assert recorded == gone
