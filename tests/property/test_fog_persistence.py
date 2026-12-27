@@ -19,7 +19,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
@@ -49,10 +48,6 @@ _NOT_SAVED = (
     "rebellions_last_turn",
     "hyperspace_losses_last_turn",
 )
-# scon-ipx: save_game/load_game drop corner_assignments (engine bug, see
-# test_corner_assignments_survive_save_load). Excluded from every save/load
-# comparison until that bead is fixed; nothing else is excluded for it.
-_LOST_BY_SCON_IPX = ("corner_assignments",)
 
 
 def _other(seat: str) -> str:
@@ -333,8 +328,9 @@ def test_same_seed_same_orders_same_game(seed, placement, data):
 def test_save_load_round_trip(game):
     """load_game(save_game(g)) equals g in everything serialization stores."""
     loaded = _save_load(game)
-    skip = _NOT_SAVED + _LOST_BY_SCON_IPX
-    assert _without(canonical_state(loaded), skip) == _without(canonical_state(game), skip)
+    assert _without(canonical_state(loaded), _NOT_SAVED) == _without(
+        canonical_state(game), _NOT_SAVED
+    )
 
 
 def _visited_as_sets(data: dict[str, Any]) -> dict[str, Any]:
@@ -387,14 +383,11 @@ def test_save_load_mid_game_continuation(game, data):
         orders = data.draw(turn_orders(game), label="orders")
         step_turn(loaded, copy.deepcopy(orders))
         step_turn(game, orders)
-        assert _without(canonical_state(loaded), _LOST_BY_SCON_IPX) == _without(
-            canonical_state(game), _LOST_BY_SCON_IPX
-        )
+        assert canonical_state(loaded) == canonical_state(game)
         if game.winner is not None:
             break
 
 
-@pytest.mark.xfail(strict=True, reason="scon-ipx: save_game/load_game drop corner_assignments")
 def test_corner_assignments_survive_save_load():
     game = generate_map(1, home_placement="corners")
     assert game.corner_assignments is not None
