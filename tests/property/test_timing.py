@@ -201,7 +201,13 @@ def test_movement_phase_postconditions(data):
             == lost_by_seat[seat]
         )
     assert after.hyperspace_losses_last_turn == [
-        {"fleet_id": x.fleet_id, "owner": x.owner, "ships": x.ships, "origin": x.origin, "dest": x.dest}
+        {
+            "fleet_id": x.fleet_id,
+            "owner": x.owner,
+            "ships": x.ships,
+            "origin": x.origin,
+            "dest": x.dest,
+        }
         for x in trace.hyperspace_losses
     ]
 
@@ -409,7 +415,11 @@ def test_rebellion_and_production_rules(data):
         assert event.ru == event.rebel_ships == old.base_ru
         # garrison < rebels, so the rebels win and the star reverts to NPC.
         survivors = old.base_ru - math.ceil(garrison / 2)
-        assert (event.outcome, event.garrison_after, event.rebel_survivors) == ("lost", 0, survivors)
+        assert (event.outcome, event.garrison_after, event.rebel_survivors) == (
+            "lost",
+            0,
+            survivors,
+        )
         assert (new.owner, new.npc_ships) == (None, survivors)
         assert new.stationed_ships.get(owner, 0) == 0
         lost_by_seat[owner] += garrison
