@@ -35,7 +35,11 @@ def test_criterion1_corner_assignments_equal_and_tuples(tmp_path, seed):
 
 
 def test_criterion1_both_corner_orders_covered(tmp_path):
-    seen = {tuple(sorted(generate_map(s, "corners").corner_assignments.items())) for s in range(20)}
+    seen = set()
+    for s in range(20):
+        assignments = generate_map(s, "corners").corner_assignments
+        assert assignments is not None
+        seen.add(tuple(sorted(assignments.items())))
     assert len(seen) == 2  # both assignments occur, and each must roundtrip
     for s in range(20):
         g = generate_map(s, "corners")
