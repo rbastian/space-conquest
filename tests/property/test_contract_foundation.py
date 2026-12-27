@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 from src.engine.map_generator import generate_map
 from src.engine.turn_executor import TurnExecutor
 from src.env.game_env import GameEnv
+from src.models.game import HomePlacement
 from src.players.registry import create_controller
 from tests.property import driver, strategies
 from tests.property.driver import PHASES, canonical_state, step_turn, total_ships
@@ -28,7 +29,7 @@ REPO = Path(__file__).resolve().parents[2]
 FIND_SETTINGS = settings(max_examples=2000, database=None, phases=[Phase.generate])
 
 
-def _fresh_game(seed: int, placement: str = "corners"):
+def _fresh_game(seed: int, placement: HomePlacement = "corners"):
     env = GameEnv(home_placement=placement)
     env.reset(seed)
     return env.game
@@ -298,8 +299,12 @@ def test_seeds_cover_negative_and_large(seed):
 def test_seed_and_placement_ranges_are_reachable():
     assert find(strategies.seeds(), lambda s: s < 0, settings=FIND_SETTINGS) < 0
     assert find(strategies.seeds(), lambda s: s > 2**20, settings=FIND_SETTINGS) > 2**20
-    assert find(strategies.placements(), lambda p: p == "random", settings=FIND_SETTINGS)
-    assert find(strategies.placements(), lambda p: p == "corners", settings=FIND_SETTINGS)
+    assert (
+        find(strategies.placements(), lambda p: p == "random", settings=FIND_SETTINGS) == "random"
+    )
+    assert (
+        find(strategies.placements(), lambda p: p == "corners", settings=FIND_SETTINGS) == "corners"
+    )
 
 
 @given(st.deferred(strategies.new_games))
