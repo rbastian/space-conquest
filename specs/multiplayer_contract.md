@@ -117,6 +117,8 @@ server), **spec** (property suite and the engine spec).
   is returned and cleared by `pop_outgoing_messages()`. The system prompt then
   explains diplomacy, that promises are not binding, and that there are
   N-1 opponents. With 2 players requests are unchanged (existing tests).
+* The user message of a turn shows the messages received this turn (sender
+  and text) when there are any.
 * The `:memory` event log records received and sent messages
   (`"msg from p2: ..."`, `"msg to all: ..."`).
 * claude:v0 and the bots send nothing and must not crash on 3-4 seat
@@ -125,7 +127,8 @@ server), **spec** (property suite and the engine spec).
 ## Interface piece
 
 * `game.py --p1 X --p2 Y [--p3 Z [--p4 W]]`; the number of seats given sets N
-  (`--p4` without `--p3` is an error). The orchestrator drives all living seats,
+  (`--p4` without `--p3` exits with status 2 and prints
+  `Error: --p4 requires --p3` to stderr). The orchestrator drives all living seats,
   harvests messages and submits them before the orders phase.
 * Text mode and TUI: a `msg <seat|all> <text>` command queues a message for this
   turn (`CommandParser.parse_message(command) -> OutgoingMessage | None`;
@@ -134,3 +137,20 @@ server), **spec** (property suite and the engine spec).
   Several human seats share one TUI in turn (hot-seat, no fog protection).
 * Display/final statistics list every seat. The web server keeps working with
   2-4 seat games (shows all seats; no new multiplayer UI).
+
+## Spec piece
+
+* `tests/property/driver.canonical_state` adds the keys `num_players`,
+  `eliminated`, `drawn_seats`, `eliminations_last_turn` and `message_log`
+  (list of `message_to_dict`). The golden 2-player test compares only the keys
+  recorded before the epic, so adding keys is safe; changing the existing ones
+  is not.
+* `driver.step_turn(game, orders, messages=None)` submits messages exactly as
+  `GameEnv.step(actions, messages=...)` does, and drives every living seat.
+* `strategies.new_games(seed=None, placement=None, num_players=None)` (None
+  means 2..4), `played_games(max_turns, kind, num_players=None)`, and
+  `turn_orders(game)` keyed by `game.living_seats()`. "Unknown star" orders must
+  use ids that do not exist on the drawn map (A-Z all exist on a 26-star map).
+* `specs/space_conquest_spec.md` describes seats, the 14x12/26-star board,
+  pairwise combat (with the NPC-star order above), elimination, victory and
+  draws, rewards and diplomacy as built.
