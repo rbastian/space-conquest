@@ -295,7 +295,7 @@ def _resolve_npc_combat(game: Game, star: Star) -> CombatEvent | None:
             star.stationed_ships["p1"] = p1_survivors
             star.stationed_ships["p2"] = p2_survivors
 
-            # Track combat losses for combined attacks (distribute proportionally)
+            # Count each player's losses from their actual survivors.
             if p1_ships > 0:
                 p1_losses = p1_ships - p1_survivors
                 game.ships_lost_combat["p1"] += p1_losses
@@ -328,12 +328,10 @@ def _resolve_npc_combat(game: Game, star: Star) -> CombatEvent | None:
                 game.ships_lost_combat["p1"] += p1_ships
             if p2_ships > 0:
                 game.ships_lost_combat["p2"] += p2_ships
+        else:
+            game.ships_lost_combat[attacker_label] += result.attacker_losses
 
     control_after = star.owner
-
-    # Track combat losses for players (not for combined attacks as we already distributed losses)
-    if attacker_label != "combined":
-        game.ships_lost_combat[attacker_label] += result.attacker_losses
 
     # Create combat event
     return CombatEvent(
