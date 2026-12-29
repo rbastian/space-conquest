@@ -34,5 +34,6 @@ def test_spectator_reports_and_fleets(monkeypatch):
 
     rec, _ = run_tui(monkeypatch, orch, script)
     assert any("p2" in t and "22" in t and "p3" in t and "33" in t for t in tables)
+    assert any("CONQUEST COMPLETE" in w and "You have been eliminated" in w for w in rec.writes)
     for turn in range(RAID_TURN, CAP):
         assert rec.text().count(f"Turn {turn} results") == 1
