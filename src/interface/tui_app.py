@@ -25,7 +25,7 @@ from ..utils.constants import calculate_hyperspace_cumulative_risk
 from ..utils.distance import chebyshev_distance
 from .command_parser import CommandParser, ErrorType, OrderParseError
 from .display import DisplayManager
-from .renderer import MapRenderer
+from .renderer import MapRenderer, board_dimensions
 
 if TYPE_CHECKING:
     from .tui_player import TUISession
@@ -161,16 +161,15 @@ class SpaceConquestTUI(App):
 
     CSS = """
     #board {
-        height: 28;
+        height: auto;
     }
 
     Screen.compact #board {
         layout: horizontal;
-        height: 13;
     }
 
     Screen.compact #map_container {
-        width: 40;
+        width: auto;
     }
 
     Screen.compact #tables_row {
@@ -195,7 +194,6 @@ class SpaceConquestTUI(App):
     }
 
     #map_container {
-        height: 13;
         border: solid green;
     }
 
@@ -307,7 +305,9 @@ class SpaceConquestTUI(App):
         self.result.display = False
         self.game = game
         self.player_id = player_id
-        self.map_panel = None
+        self.map_panel = MapPanel(id="map_container")
+        _, rows = board_dimensions(self.game.stars)
+        self.map_panel.styles.height = rows + 3  # Column labels and two borders
         self.stars_table = None
         self.fleets_table = None
         self.terminal_panel = TerminalPanel()
@@ -322,7 +322,6 @@ class SpaceConquestTUI(App):
         yield Header()
 
         with Container(id="board"):
-            self.map_panel = MapPanel(id="map_container")
             yield self.map_panel
 
             # Two side-by-side containers
@@ -461,8 +460,7 @@ class SpaceConquestTUI(App):
 
     def refresh_display(self) -> None:
         """Refresh all display panels."""
-        if self.map_panel:
-            self.map_panel.update_map(self.game, self.player_id)
+        self.map_panel.update_map(self.game, self.player_id)
         if self.stars_table:
             self.stars_table.update_table(self.game, self.player_id)
         if self.fleets_table:
