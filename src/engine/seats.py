@@ -16,8 +16,8 @@ Game model changes the engine piece makes (``src/models/game.py``):
 * ``Game.seat_rng`` holds one stream per seat. p1 and p2 keep today's seeds
   exactly (``2 * seed_id + 1`` and ``2 * seed_id + 2``). p3 and p4 streams are
   deterministic per game seed and must not equal any game's p1/p2 stream seed;
-  e.g. ``GameRNG(-(4 * seed_id + N))`` for N in (3, 4) (negative ints are never
-  produced by today's encoding, which yields only positive seeds).
+  built as ``GameRNG(f"seat:{seat}:{seed_id}")``. (Negative int seeds would not
+  work: ``random.Random`` seeds with ``abs(int)``, so they repeat positive ones.)
 * ``Game.eliminated: dict[str, int]``: seat -> turn number (``game.turn`` during
   the combat phase that captured its home). Empty when nobody fell. Saved;
   absent in old saves -> ``{}``.
