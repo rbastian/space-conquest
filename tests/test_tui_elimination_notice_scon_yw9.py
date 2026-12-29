@@ -312,7 +312,6 @@ def test_ac2_tui_map_shows_every_star_each_turn_after_elimination(monkeypatch):
         delay=0.15,
     )
     maps = []  # (game.turn, eliminated?, map text)
-    orig_update = type(None)
 
     async def script(app, pilot, rec):
         snaps = []
@@ -426,7 +425,7 @@ def test_ac4_text_mode_single_human_still_sees_remaining_turns(monkeypatch, caps
     fallen = orch.game.eliminated["p1"]
     message = you_message(orch, "p2", fallen).search(out)
     assert message, out[-3000:]
-    assert out.count(f"eliminated by") >= 1
+    assert out.count("eliminated by") >= 1
     assert all(turn <= fallen for _, turn in asked)
     assert out[message.end() :].count("TURN COMPARISON") >= 2
     assert "RESULTS" in out or f"Turn cap ({CAP}) reached" in out
