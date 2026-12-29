@@ -43,6 +43,10 @@ free-form lines may be added, e.g. a map table):
 
       T<n> <pid> plan: <strategy> | threats: ... | intents: ...
 
+- With 3-4 seats every per-seat part lists all seats (``Seats``, ``Homes``, totals, final
+  stats). Old 2-seat logs give the lines above unchanged.
+- When the log has ``message`` records: a ``Messages: <n> sent`` line and one line per message,
+  ``T<turn> message <sender> -> <recipients|all>: <text>`` (turn it was sent; thinned last).
 - ``Decided: winner=<p1|p2|none> turn=<match_end turns> truncated=<true|false>`` and,
   when there is a winner, `` loser_home=<star_id>``; it may add what the last
   ground-truth record shows about the loser's home garrison and the winner's fleets
@@ -70,8 +74,11 @@ MAX_PLAN_LINE_CHARS = 400
 
 _SEATS = ("p1", "p2")
 
+# Longest message text kept in a digest line.
+MAX_MESSAGE_LINE_CHARS = 400
+
 # Droppable line kinds, the last to be thinned first.
-_TOTALS, _COMBAT, _REBELLION, _LOSS, _PLAN = range(5)
+_TOTALS, _COMBAT, _REBELLION, _LOSS, _PLAN, _MESSAGE = range(6)
 _KEEP = -1
 
 
@@ -109,6 +116,13 @@ def star_names(records: Sequence[dict[str, Any]]) -> set[str]:
     return names
 
 
+def _seats(records: Sequence[dict[str, Any]]) -> tuple[str, ...]:
+    """Seat ids of the match: the ``match_start`` controllers, else the two classic seats."""
+    start = next((r for r in records if r["type"] == "match_start"), None)
+    seats = tuple(sorted((start or {}).get("controllers") or ()))
+    return seats or _SEATS
+
+
 def build_digest(records: Sequence[dict[str, Any]]) -> str:
     """Return the digest text described in the module docstring.
 
@@ -124,23 +138,28 @@ def build_digest(records: Sequence[dict[str, Any]]) -> str:
     homes = {s["player_id"]: s["obs"]["home_star"] for s in steps}
     names = {star["id"]: star["name"] for gt in truths.values() for star in gt["stars"]}
 
-    seats = " ".join(f"{pid}={start['controllers'].get(pid, '?')}" for pid in _SEATS)
+    seat_ids = _seats(records)
+    seats = " ".join(f"{pid}={start['controllers'].get(pid, '?')}" for pid in seat_ids)
     header = [f"Seats: {seats}"]
     placed = [
         f"{pid}={homes[pid]} ({names.get(homes[pid], '?')})" if pid in homes else f"{pid}=?"
-        for pid in _SEATS
+        for pid in seat_ids
     ]
     header.append(f"Homes: {' '.join(placed)}")
+    messages = [r for r in records if r["type"] == "message"]
+    if messages:
+        header.append(f"Messages: {len(messages)} sent")
 
     # (turn, kind to thin by, text)
-    body = [(turn, _TOTALS, _totals_line(gt, homes)) for turn, gt in truths.items()]
+    body = [(turn, _TOTALS, _totals_line(gt, homes, seat_ids)) for turn, gt in truths.items()]
     body += _event_lines(steps, set(homes.values()))
     body += _plan_lines(steps)
+    body += [(m["turn"], _MESSAGE, _message_line(m)) for m in messages]
     body.sort(key=lambda entry: entry[0])
 
-    footer = [_decided_line(end, homes, truths)]
+    footer = [_decided_line(end, homes, truths, seat_ids)]
     footer += [
-        f"Final stats {key}: p1={value.get('p1')} p2={value.get('p2')}"
+        f"Final stats {key}: {' '.join(f'{pid}={value.get(pid)}' for pid in seat_ids)}"
         for key, value in end["final_stats"].items()
     ]
 
@@ -149,9 +168,15 @@ def build_digest(records: Sequence[dict[str, Any]]) -> str:
     return "".join(f"{line}\n" for line in header + middle + footer)
 
 
-def _totals_line(truth: dict[str, Any], homes: dict[str, str]) -> str:
+def _message_line(message: dict[str, Any]) -> str:
+    to = "all" if message["broadcast"] else ",".join(message["recipients"])
+    line = f"T{message['turn']} message {message['sender']} -> {to}: {message['text']}"
+    return " ".join(line.split())[:MAX_MESSAGE_LINE_CHARS]
+
+
+def _totals_line(truth: dict[str, Any], homes: dict[str, str], seat_ids: Sequence[str]) -> str:
     parts = []
-    for pid in _SEATS:
+    for pid in seat_ids:
         stars = sum(1 for s in truth["stars"] if s["owner"] == pid)
         ships = sum(s["stationed_ships"].get(pid, 0) for s in truth["stars"])
         ships += sum(f["ships"] for f in truth["fleets"] if f["owner"] == pid)
@@ -229,12 +254,16 @@ def _intent_text(intent: Any) -> str:
 
 
 def _decided_line(
-    end: dict[str, Any], homes: dict[str, str], truths: dict[int, dict[str, Any]]
+    end: dict[str, Any],
+    homes: dict[str, str],
+    truths: dict[int, dict[str, Any]],
+    seat_ids: Sequence[str] = _SEATS,
 ) -> str:
     winner = end["winner"]
     truncated = "true" if end["truncated"] else "false"
     line = f"Decided: winner={winner or 'none'} turn={end['turns']} truncated={truncated}"
-    loser = {"p1": "p2", "p2": "p1"}.get(winner)
+    others = [pid for pid in seat_ids if pid != winner]
+    loser = others[0] if len(seat_ids) == 2 and len(others) == 1 else None
     if loser not in homes:
         return line
     home = homes[loser]
@@ -265,7 +294,7 @@ def _fit(body: Sequence[tuple[int, int, str]], budget: int) -> list[str]:
     """
     kept = {i for i, (_, kind, _) in enumerate(body) if kind == _KEEP}
     budget -= sum(len(body[i][2]) + 1 for i in kept)
-    for wanted in (_TOTALS, _COMBAT, _REBELLION, _LOSS, _PLAN):
+    for wanted in (_TOTALS, _COMBAT, _REBELLION, _LOSS, _PLAN, _MESSAGE):
         group = [i for i, (_, kind, _) in enumerate(body) if kind == wanted]
         for stride in range(1, len(group) + 1):
             chosen = group[::stride]

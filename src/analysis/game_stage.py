@@ -7,6 +7,27 @@ This module provides heuristics to determine the current game stage
 from src.models.game import Game
 
 
+def get_opponent_id(player_id: str, game: Game | None = None) -> str:
+    """Get the opponent's player ID.
+
+    With 2 seats this is the other seat. With 3-4 seats (``game`` given) it is the
+    living rival that owns the most stars (seat order breaks ties); when every rival
+    is eliminated, the first rival.
+
+    Args:
+        player_id: The current player ID
+        game: The game, needed to pick among several rivals
+
+    Returns:
+        The opponent's player ID
+    """
+    if game is None or game.num_players == 2:
+        return "p1" if player_id == "p2" else "p2"
+    rivals = [seat for seat in game.seats if seat != player_id]
+    living = [seat for seat in rivals if game.is_alive(seat)] or rivals
+    return max(living, key=lambda seat: sum(1 for st in game.stars if st.owner == seat))
+
+
 def calculate_game_stage(game: Game, player_id: str) -> str:
     """Determine current game stage based on opponent contact and home star knowledge.
 
@@ -22,7 +43,7 @@ def calculate_game_stage(game: Game, player_id: str) -> str:
     Returns:
         One of: "early", "mid", "late"
     """
-    opponent_id = "p1" if player_id == "p2" else "p2"
+    opponent_id = get_opponent_id(player_id, game)
 
     # Find my home star
     my_home = None
