@@ -25,7 +25,7 @@ from ..utils.constants import calculate_hyperspace_cumulative_risk
 from ..utils.distance import chebyshev_distance
 from .command_parser import CommandParser, ErrorType, OrderParseError
 from .display import DisplayManager
-from .renderer import MapRenderer, board_dimensions
+from .renderer import SEAT_MARKS, MapRenderer, board_dimensions
 
 if TYPE_CHECKING:
     from .tui_player import TUISession
@@ -55,8 +55,18 @@ class MapPanel(Static):
 class StarsTable(Static):
     """Widget to display controlled stars."""
 
-    def update_table(self, game: Game, player_id: str) -> None:
+    def update_table(self, game: Game, player_id: str | None) -> None:
         """Show the home star first, then the remaining stars by ID."""
+        if player_id is None:
+            lines = ["Star  Seat  RU  Ships"]
+            marks = dict(zip(game.seats, SEAT_MARKS, strict=False))
+            for star in game.stars:
+                owner = star.owner
+                ships = star.stationed_ships.get(owner, 0) if owner else star.npc_ships
+                label = f"{marks[owner]}{owner}" if owner else "-"
+                lines.append(f"{star.id:<4}  {label:<4}  {star.base_ru:>2}  {ships:>5}")
+            self.update("\n".join(lines))
+            return
         home = game.players[player_id].home_star
         stars = [star for star in game.stars if star.owner == player_id]
         stars.sort(key=lambda star: (star.id != home, star.id))
@@ -76,15 +86,18 @@ class StarsTable(Static):
 class FleetsTable(Static):
     """Widget to display fleets in transit."""
 
-    def update_table(self, game: Game, player_id: str) -> None:
+    def update_table(self, game: Game, player_id: str | None) -> None:
         """Show the player's fleets in arrival order."""
-        fleets = [fleet for fleet in game.fleets if fleet.owner == player_id]
+        fleets = [fleet for fleet in game.fleets if player_id is None or fleet.owner == player_id]
         fleets.sort(key=lambda fleet: (fleet.dist_remaining, fleet.id))
 
-        lines = ["Ships  Route  ETA"]
+        lines = [("Seat " if player_id is None else "") + "Ships  Route  ETA"]
         for fleet in fleets:
             route = f"{fleet.origin}->{fleet.dest}"
-            lines.append(f"{fleet.ships:>5}  {route:<5}  T{game.turn + fleet.dist_remaining}")
+            prefix = f"{fleet.owner:<5}" if player_id is None else ""
+            lines.append(
+                f"{prefix}{fleet.ships:>5}  {route:<5}  T{game.turn + fleet.dist_remaining}"
+            )
         if not fleets:
             lines.append("(none)")
         self.update("\n".join(lines))
@@ -292,10 +305,15 @@ class SpaceConquestTUI(App):
         """
         super().__init__(*args, **kwargs)
         self.session = session
+        self.humans = {player_id}
+        self.spectating = False
         self.accepting_orders = False
         self.finished = False
         self.opponent = ""
         self.thinking_since = 0.0
+        self.elimination_banner = Static(markup=False)
+        self.elimination_banner.display = False
+        self.spectator_notices: list[str] = []
         self.thinking = Static(id="thinking", markup=False)
         self.thinking.display = False
         self.result = VerticalScroll(Static(markup=False), id="result")
@@ -344,6 +362,7 @@ class SpaceConquestTUI(App):
         terminal_container = Container(id="terminal_container")
         terminal_container.border_title = "Terminal"
         with terminal_container:
+            yield self.elimination_banner
             yield self.thinking
             yield self.terminal_panel
             with Horizontal(id="input_row"):
@@ -372,6 +391,7 @@ class SpaceConquestTUI(App):
             self.terminal_panel.clear()
             self.query_one(Input).clear()
         self.player_id = player_id
+        self.query_one("#input_row").display = True
         self.query_one("#prompt_label", Static).update(f"{player_id}> ")
         self.update_game_state(game)
         self.accepting_orders = True
@@ -380,6 +400,7 @@ class SpaceConquestTUI(App):
         terminal.show_info(f"[bold cyan]Turn {game.turn} - {seat_name}[/bold cyan]")
         terminal.show_info(escape(self.display_manager.format_matchup(game)))
         terminal.write("")
+        self.show_eliminations()
         self.messages.clear()
         obs = build_observation(game, player_id)
         names = self.display_manager.seat_names(game)
@@ -402,9 +423,33 @@ class SpaceConquestTUI(App):
         terminal.write("")
         self.set_focus_to_input()
 
+    def show_eliminations(self) -> None:
+        notices = self.display_manager.elimination_notices(self.game, self.humans)
+        if self.spectating:
+            # Fast AI turns can scroll the terminal away before anyone reads it.
+            self.spectator_notices.extend(notices)
+            notices = self.spectator_notices
+        self.elimination_banner.update("\n".join(notices))
+        self.elimination_banner.display = bool(notices)
+
+    def show_spectator_turn(self, game: Game, report: str) -> None:
+        """Show one complete resolution before the surviving AIs choose orders."""
+        if not self.spectating:
+            self.spectating = True
+            self.accepting_orders = False
+            self.query_one("#input_row").display = False
+            self.query_one("#stars_container").border_title = "All Stars"
+            self.terminal_panel.clear()
+        self.update_game_state(game)
+        self.show_eliminations()
+        self.terminal_panel.show_info(escape(report))
+
     def show_thinking(self, game: Game, name: str) -> None:
         """Keep the human's view available even when the AI moves first."""
-        self.update_game_state(game)
+        if not self.spectating:
+            if not game.is_alive(self.player_id):
+                self.query_one("#input_row").display = False
+            self.update_game_state(game)
         self.opponent = name
         self.thinking_since = monotonic()
         self._tick_spinner()
@@ -435,6 +480,8 @@ class SpaceConquestTUI(App):
         heading = (
             f"CONQUEST COMPLETE\n{outcome}\nGame Duration: {turns} turns     Seed: {game.seed}"
         )
+        notices = self.display_manager.elimination_notices(game, self.humans)
+        heading = "\n".join([heading, *self.spectator_notices, *notices])
         stats = self.display_manager.format_statistics(game)
         final_map = self.display_manager.format_final_map(game)
         # Lead with the deciding battles on conquest and the standings at the turn cap.
@@ -460,11 +507,15 @@ class SpaceConquestTUI(App):
 
     def refresh_display(self) -> None:
         """Refresh all display panels."""
-        self.map_panel.update_map(self.game, self.player_id)
+        viewer = None if self.spectating else self.player_id
+        if viewer is None:
+            self.map_panel.update(self.display_manager.revealed_grid(self.game))
+        else:
+            self.map_panel.update_map(self.game, viewer)
         if self.stars_table:
-            self.stars_table.update_table(self.game, self.player_id)
+            self.stars_table.update_table(self.game, viewer)
         if self.fleets_table:
-            self.fleets_table.update_table(self.game, self.player_id)
+            self.fleets_table.update_table(self.game, viewer)
 
     def update_game_state(self, new_game: Game) -> None:
         """Update the displayed game state.
@@ -577,6 +628,7 @@ class SpaceConquestTUI(App):
                 terminal.show_response(f"Submitted {count} order{'s' if count != 1 else ''}")
             terminal.write("")
             self.accepting_orders = False
+            self.query_one("#prompt_label", Static).update("")
             orders = self.get_orders()
             messages, self.messages = self.messages, []
             if self.session:

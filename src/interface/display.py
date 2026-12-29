@@ -547,8 +547,9 @@ class DisplayManager:
         rebellion_events: list["RebellionEvent"],
         *,
         hyperspace_losses: list["HyperspaceLoss"] | None = None,
+        final: bool = True,
     ) -> str:
-        """Format events from the final turn.
+        """Format events for the final screen or a spectator turn.
 
         Priority order:
         1. Home star battles (with special formatting)
@@ -563,7 +564,10 @@ class DisplayManager:
             rebellion_events: Rebellion events from final turn
             hyperspace_losses: Include fleet losses in the TUI report
         """
-        lines = ["--- THE CLIMACTIC FINAL TURN ---", ""]
+        lines = [
+            "--- THE CLIMACTIC FINAL TURN ---" if final else f"Turn {game.turn - 1} results",
+            "",
+        ]
 
         # Identify home stars
         home_stars = {game.players[seat].home_star for seat in game.seats}
@@ -614,7 +618,8 @@ class DisplayManager:
             lines.append("")
 
         # Display fleet arrivals
-        lines.extend(self._fleet_arrival_lines(game))
+        if final:
+            lines.extend(self._fleet_arrival_lines(game))
         if hyperspace_losses:
             lines.append("Hyperspace Losses:")
             for loss in hyperspace_losses:
@@ -635,7 +640,7 @@ class DisplayManager:
             lines.append("")
 
         # Display production summary
-        lines.extend(self._final_production_lines(game))
+        lines.extend(self._final_production_lines(game, final))
         return "\n".join(lines).rstrip()
 
     def _home_star_battle_lines(self, event: "CombatEvent", game: Game) -> list[str]:
@@ -731,7 +736,7 @@ class DisplayManager:
             lines.append("")
         return lines
 
-    def _final_production_lines(self, game: Game) -> list[str]:
+    def _final_production_lines(self, game: Game, final: bool = True) -> list[str]:
         """Summarize production by player for the final turn.
 
         Args:
@@ -748,7 +753,7 @@ class DisplayManager:
         }
 
         if any(produced.values()):
-            lines.append("Final Turn Production:")
+            lines.append("Final Turn Production:" if final else "Production:")
             for seat in game.seats:
                 if produced[seat] > 0:
                     name = self._get_display_name(seat, game)
@@ -758,16 +763,22 @@ class DisplayManager:
             lines.append("")
         return lines
 
-    def format_final_map(self, game: Game) -> str:
-        """Format the final map without fog of war.
+    def elimination_notices(self, game: Game, humans: set[str]) -> list[str]:
+        """Address fallen humans and identify each casualty on the shared screen."""
+        lines = []
+        for event in game.eliminations_last_turn:
+            seat = event["seat"]
+            name = self._get_display_name(seat, game)
+            captor = self._get_display_name(event["captor"], game)
+            detail = f"eliminated by {captor} on turn {event['turn']}."
+            if seat in humans:
+                lines.append(f"{name}: You have been {detail}")
+            if seat not in humans or len(humans) > 1:
+                lines.append(f"{name} has been {detail}")
+        return lines
 
-        Shows all stars with their true ownership.
-
-        Args:
-            game: Final game state
-        """
-        lines = ["--- FINAL MAP STATE ---", "(All territories revealed)", ""]
-
+    def revealed_grid(self, game: Game) -> str:
+        """Render true ownership using the same markers for spectators and results."""
         width, height = board_dimensions(game.stars)
         grid = [[".."] * width for _ in range(height)]
         marks = dict(zip(game.seats, SEAT_MARKS, strict=False))
@@ -779,7 +790,20 @@ class DisplayManager:
                 cell = f"{star.base_ru}{star.id}"
             grid[star.y][star.x] = cell
 
-        lines.extend(" ".join(row) for row in grid)
+        return "\n".join(" ".join(row) for row in grid)
+
+    def format_final_map(self, game: Game) -> str:
+        """Format the final map without fog of war.
+
+        Shows all stars with their true ownership.
+
+        Args:
+            game: Final game state
+        """
+        lines = ["--- FINAL MAP STATE ---", "(All territories revealed)", ""]
+
+        lines.append(self.revealed_grid(game))
+        marks = dict(zip(game.seats, SEAT_MARKS, strict=False))
 
         # Legend
         lines.append("\nLegend:")

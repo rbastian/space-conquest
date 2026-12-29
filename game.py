@@ -113,6 +113,15 @@ class GameOrchestrator:
         self.last_hyperspace_losses = []
         self.last_rebellion_events = []
 
+    @property
+    def humans(self) -> set[str]:
+        return {
+            pid
+            for pid, player in self.players.items()
+            if not isinstance(player, ControllerAdapter)
+            and is_human_spec(self.controller_specs[pid])
+        }
+
     def run(self) -> Game:
         """Main game loop."""
         for player in self.players.values():
@@ -145,6 +154,7 @@ class GameOrchestrator:
                         self.tui = TUISession(
                             self.game, human.player_id, partial(self._run_turns, log)
                         )
+                        self.tui.app.humans = self.humans
                         self.tui.run()
                         return self.game
                 self._run_turns(log)
@@ -263,6 +273,9 @@ class GameOrchestrator:
             self.last_combat_events = combat_events
             self.last_hyperspace_losses = hyperspace_losses
             self.last_rebellion_events = rebellion_events
+            if not self.use_tui:
+                for line in self.display.elimination_notices(self.game, self.humans):
+                    print(line)
         except Exception as e:
             if self.use_tui:
                 raise
@@ -281,13 +294,20 @@ class GameOrchestrator:
         orders = {}
         self._outgoing: dict[str, list] = {}
         names = player_display_names(self.controller_specs, self.game.seed)
-        for pid in self.game.living_seats():
+        living = self.game.living_seats()
+        humans = self.humans
+        if self.tui and humans and humans.isdisjoint(living):
+            report = self.display.format_final_turn(
+                self.game,
+                self.last_combat_events,
+                self.last_rebellion_events,
+                hyperspace_losses=self.last_hyperspace_losses,
+                final=False,
+            )
+            self.tui.spectate(self.game, report)
+        for pid in living:
             controller = self.players[pid]
-            if (
-                self.tui
-                and not isinstance(controller, ControllerAdapter)
-                and is_human_spec(self.controller_specs[pid])
-            ):
+            if self.tui and pid in humans:
                 orders[pid] = self.tui.human_orders(self.game, pid)
                 self._outgoing[pid] = self.tui.pop_messages(pid)
                 continue

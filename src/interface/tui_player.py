@@ -64,6 +64,9 @@ class TUISession:
         self.app.call_later(self.app.begin_turn, deepcopy(game), player_id)
         return self._wait_for_orders()
 
+    def spectate(self, game: Game, report: str) -> None:
+        self.app.call_later(self.app.show_spectator_turn, deepcopy(game), report)
+
     def pop_messages(self, player_id: str) -> list[OutgoingMessage]:
         """Messages the human at ``player_id`` queued with their last orders."""
         return self.outgoing.pop(player_id, [])
