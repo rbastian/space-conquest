@@ -21,7 +21,7 @@ from src.engine.combat import process_combat
 from src.engine.map_generator import generate_map
 from src.models.game import Game
 from tests.property.driver import TurnTrace, step_turn, total_ships
-from tests.property.strategies import SEATS, played_games, turn_orders
+from tests.property.strategies import played_games, turn_orders
 
 _COUNTERS = ("ships_lost_combat", "ships_lost_hyperspace", "ships_lost_rebellion")
 
@@ -37,42 +37,41 @@ class _Setup:
 
 
 def _inject(
-    game: Game, star_id: str, kind: str, p1: int, p2: int, npc: int, owner: str | None
+    game: Game, star_id: str, ships: dict[str, int], npc: int, owner: str | None
 ) -> None:
     star = next(s for s in game.stars if s.id == star_id)
     star.owner = owner
     star.npc_ships = npc
-    star.stationed_ships = {"p1": p1, "p2": p2}
+    star.stationed_ships = {seat: ships.get(seat, 0) for seat in game.seats}
 
 
 @st.composite
 def _combat_setups(draw: st.DrawFn) -> _Setup:
     game = draw(played_games(max_turns=3))
     orders = draw(turn_orders(game))
+    living = list(game.living_seats())
     homes = {p.home_star for p in game.players.values()}
-    busy = {o.from_star for seat in SEATS for o in orders[seat]} | {f.dest for f in game.fleets}
+    busy = {o.from_star for seat in living for o in orders[seat]} | {f.dest for f in game.fleets}
     free = [s.id for s in game.stars if s.id not in homes and s.id not in busy]
 
     planted = draw(st.sampled_from(free))
     loser = draw(st.sampled_from([1, 3, 5, 7, 9]))
     winner = loser + draw(st.integers(min_value=1, max_value=6))
-    big = draw(st.sampled_from(SEATS))  # the seat with the larger force
-    small = "p2" if big == "p1" else "p1"
+    big = draw(st.sampled_from(living))  # the seat with the larger force
+    small = draw(st.sampled_from([s for s in living if s != big]))
     ships = {big: winner, small: loser}
     scenario = draw(st.sampled_from(["pvp_owned", "pvp_unowned", "npc_both", "npc_single"]))
     npc = draw(st.integers(min_value=1, max_value=6))
     if scenario == "pvp_owned":
         # The defender holds the star; the other seat arrived.
-        _inject(game, planted, scenario, ships["p1"], ships["p2"], 0, draw(st.sampled_from(SEATS)))
+        _inject(game, planted, ships, 0, draw(st.sampled_from([big, small])))
     elif scenario == "pvp_unowned":
-        _inject(game, planted, scenario, ships["p1"], ships["p2"], 0, None)
+        _inject(game, planted, ships, 0, None)
     elif scenario == "npc_both":
-        _inject(game, planted, scenario, ships["p1"], ships["p2"], npc, None)
+        _inject(game, planted, ships, npc, None)
     else:
         # One seat alone beats an NPC garrison whose (odd) size is the loser's.
-        mine = {"p1": 0, "p2": 0}
-        mine[big] = winner
-        _inject(game, planted, scenario, mine["p1"], mine["p2"], loser, None)
+        _inject(game, planted, {big: winner}, loser, None)
 
     others = [sid for sid in free if sid != planted]
     for _ in range(draw(st.integers(min_value=0, max_value=2))):
@@ -82,11 +81,9 @@ def _combat_setups(draw: st.DrawFn) -> _Setup:
         _inject(
             game,
             sid,
-            "extra",
-            draw(st.integers(min_value=0, max_value=8)),
-            draw(st.integers(min_value=0, max_value=8)),
+            {seat: draw(st.integers(min_value=0, max_value=8)) for seat in living},
             draw(st.integers(min_value=0, max_value=6)),
-            draw(st.sampled_from([None, "p1", "p2"])),
+            draw(st.sampled_from([None, *living])),
         )
     return _Setup(game, orders, planted)
 
@@ -105,63 +102,73 @@ def _rule(attacker: int, defender: int) -> tuple[str | None, int, int, int, int]
     return None, attacker, defender, 0, 0
 
 
-def _expected_star(star) -> tuple[list[tuple], tuple]:
-    """Events (as tuples) and final (owner, p1, p2, npc) for one star, per the spec."""
-    p = {"p1": star.stationed_ships.get("p1", 0), "p2": star.stationed_ships.get("p2", 0)}
+def _expected_star(star, seats: tuple[str, ...]) -> tuple[list[tuple], tuple]:
+    """Events (as tuples) and final (owner, ships by seat, npc) for one star, per the spec.
+
+    Pairwise combat: the attackers (every present seat but the holder) fight
+    the holder one at a time, largest force first, seat order on ties; each
+    winner holds for the next duel. With no holder (or a destroyed one) the
+    largest remaining side holds without a fight. At an NPC star the seats
+    fight each other first, then the survivor fights the NPC garrison.
+    """
+    rank = {seat: i for i, seat in enumerate(seats)}
+    p = {seat: star.stationed_ships.get(seat, 0) for seat in seats}
     owner, npc = star.owner, star.npc_ships
     events: list[tuple] = []
 
-    def pvp() -> None:
+    def pvp(holder: str | None) -> tuple[str | None, int]:
         nonlocal owner
-        if p["p1"] == 0 or p["p2"] == 0:
-            if p["p1"] > 0:
-                owner = "p1"
-            elif p["p2"] > 0:
-                owner = "p2"
-            return
-        before = owner
-        simultaneous = before is None
-        att = "p1" if before in (None, "p2") else "p2"
-        dfn = "p2" if att == "p1" else "p1"
-        w, al, dl, asv, dsv = _rule(p[att], p[dfn])
-        events.append(("pvp", att, dfn, p[att], p[dfn], w, asv, dsv, al, dl, before, simultaneous))
-        if w == "attacker":
-            p[att], p[dfn], owner = asv, 0, att
-        elif w == "defender":
-            p[att], p[dfn], owner = 0, dsv, dfn
-        else:
-            p["p1"] = p["p2"] = 0
-            owner = None
-
-    def npc_fight() -> None:
-        nonlocal owner, npc
-        total = p["p1"] + p["p2"]
-        if total == 0:
-            return
-        label = "p1" if p["p1"] > 0 else "p2"
-        w, al, dl, asv, dsv = _rule(total, npc)
-        events.append(("npc", label, "npc", total, npc, w, asv, dsv, al, dl, None, False))
-        if w == "attacker":
-            npc = 0
-            p[label], owner = asv, label
-        else:
-            npc = dsv
-            p["p1"] = p["p2"] = 0
-            owner = None
+        present = {seat: n for seat, n in p.items() if n > 0}
+        cur = holder if holder in present else None
+        cur_ships = present.get(cur, 0) if cur else 0
+        real = cur is not None
+        queue = sorted((s for s in present if s != cur), key=lambda s: (-present[s], rank[s]))
+        fought = False
+        for seat in queue:
+            n = present[seat]
+            if cur is None:
+                cur, cur_ships, real = seat, n, False
+                continue
+            if real or rank[seat] < rank[cur]:
+                att, dfn, a, d = seat, cur, n, cur_ships
+            else:
+                att, dfn, a, d = cur, seat, cur_ships, n
+            w, al, dl, asv, dsv = _rule(a, d)
+            events.append(("pvp", att, dfn, a, d, w, asv, dsv, al, dl, owner, owner is None))
+            fought = True
+            if w == "attacker":
+                cur, cur_ships = att, asv
+            elif w == "defender":
+                cur, cur_ships = dfn, dsv
+            else:
+                cur, cur_ships = None, 0
+            owner = cur
+            real = cur is not None
+        if fought:
+            for seat in seats:
+                p[seat] = 0
+            if cur is not None:
+                p[cur] = cur_ships
+        if cur is not None:
+            owner = cur
+        return cur, cur_ships
 
     is_npc = star.owner is None and star.npc_ships > 0
-    if is_npc and p["p1"] > 0 and p["p2"] > 0:
-        pvp()
-        if events and events[0][5] is not None:
-            npc_fight()
-        else:
-            owner = None
-            p["p1"] = p["p2"] = 0
+    if is_npc:
+        survivor, total = pvp(None)
+        if survivor is not None:
+            w, al, dl, asv, dsv = _rule(total, npc)
+            events.append(("npc", survivor, "npc", total, npc, w, asv, dsv, al, dl, None, False))
+            p[survivor] = 0
+            if w == "attacker":
+                npc = 0
+                p[survivor], owner = asv, survivor
+            else:
+                npc = dsv
+                owner = None
     else:
-        if is_npc:
-            npc_fight()
-        pvp()
-    return events, (owner, p["p1"], p["p2"], npc)
+        pvp(star.owner)
+    return events, (owner, tuple(p[seat] for seat in seats), npc)
 
 
 def _event_tuple(e) -> tuple:
@@ -218,7 +225,7 @@ def test_ship_ledger_per_phase(setup: _Setup) -> None:
         "ships_lost_rebellion": {"rebellions"},
     }
     for (_, prev), (phase, cur) in zip(games, games[1:]):
-        for seat in SEATS:
+        for seat in cur.seats:
             delta = {
                 k: getattr(cur, k)[seat] - getattr(prev, k)[seat]
                 for k in (*_COUNTERS, "ships_produced")
@@ -238,16 +245,16 @@ def test_combat_events_follow_spec(setup: _Setup) -> None:
     on the state right after movement; the loss counters match the ships gone."""
     trace = _run(setup)
     pre, post = trace.phase("movement"), trace.phase("combat")
+    seats = pre.seats
 
     expected_events: list[tuple] = []
     for star in pre.stars:
-        events, final = _expected_star(star)
+        events, final = _expected_star(star, seats)
         expected_events.extend(events)
         got = next(s for s in post.stars if s.id == star.id)
         assert (
             got.owner,
-            got.stationed_ships.get("p1", 0),
-            got.stationed_ships.get("p2", 0),
+            tuple(got.stationed_ships.get(seat, 0) for seat in seats),
             got.npc_ships,
         ) == final, star.id
     assert [_event_tuple(e) for e in trace.combat_events] == expected_events
@@ -258,7 +265,17 @@ def test_combat_events_follow_spec(setup: _Setup) -> None:
         assert e.attacker_survivors == e.attacker_ships - e.attacker_losses
         assert e.defender_survivors == e.defender_ships - e.defender_losses
         assert e.attacker != "combined" or e.combat_type == "npc"
-    for seat in SEATS:
+    # Conservation per star: the ships a seat loses there are the losses its
+    # duels record (a duel against the NPC charges the seat only).
+    for star in pre.stars:
+        got = next(s for s in post.stars if s.id == star.id)
+        at_star = [e for e in trace.combat_events if e.star_id == star.id]
+        for seat in seats:
+            lost = sum(e.attacker_losses for e in at_star if e.attacker == seat)
+            lost += sum(e.defender_losses for e in at_star if e.defender == seat)
+            gone_here = star.stationed_ships.get(seat, 0) - got.stationed_ships.get(seat, 0)
+            assert gone_here == lost, (star.id, seat)
+    for seat in seats:
         gone = total_ships(pre, seat) - total_ships(post, seat)
         recorded = post.ships_lost_combat[seat] - pre.ships_lost_combat[seat]
         assert recorded == gone
@@ -278,19 +295,17 @@ def test_resolve_combat_rule(attacker: int, defender: int) -> None:
 
 @given(_combat_setups())
 def test_no_negative_or_shared_stars_after_combat(setup: _Setup) -> None:
-    """After combat no star has negative ships, none holds both seats' ships,
+    """After combat no star has negative ships, none holds two seats' ships,
     and a star with ships is owned by the seat that holds them."""
     trace = _run(setup)
     game = trace.phase("combat")
     for star in game.stars:
-        p1 = star.stationed_ships.get("p1", 0)
-        p2 = star.stationed_ships.get("p2", 0)
-        assert p1 >= 0 and p2 >= 0 and star.npc_ships >= 0, star.id
-        assert not (p1 > 0 and p2 > 0), star.id
-        if p1 > 0:
-            assert star.owner == "p1", star.id
-        if p2 > 0:
-            assert star.owner == "p2", star.id
+        held = {seat: star.stationed_ships.get(seat, 0) for seat in game.seats}
+        assert all(n >= 0 for n in held.values()) and star.npc_ships >= 0, star.id
+        present = [seat for seat, n in held.items() if n > 0]
+        assert len(present) <= 1, star.id
+        if present:
+            assert star.owner == present[0], star.id
         if star.owner is None and star.npc_ships > 0:
-            assert p1 == 0 and p2 == 0, star.id
+            assert not present, star.id
     assert all(f.ships > 0 for f in game.fleets)

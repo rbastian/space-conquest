@@ -25,7 +25,7 @@ from src.models.game import Game
 from src.models.order import Order
 from src.utils.distance import chebyshev_distance
 from tests.property.driver import TurnTrace, canonical_state, step_turn
-from tests.property.strategies import SEATS, played_games, turn_orders, valid_orders
+from tests.property.strategies import played_games, turn_orders, valid_orders
 
 # --------------------------------------------------------------------------
 # Private helpers
@@ -43,8 +43,9 @@ def _route_distance(game: Game, origin: str, dest: str) -> int:
     return chebyshev_distance(a.x, a.y, b.x, b.y)
 
 
-def _other(seat: str) -> str:
-    return "p2" if seat == "p1" else "p1"
+def _other(game: Game, seat: str, data) -> str:
+    """Another living seat of ``game``, drawn."""
+    return data.draw(st.sampled_from([s for s in game.living_seats() if s != seat]), label="other")
 
 
 def _home_stars(game: Game) -> set[str]:
@@ -99,7 +100,7 @@ def test_fleet_arrives_after_route_distance(data):
     is created with too little distance is always visible.
     """
     game = data.draw(played_games(max_turns=3), label="game")
-    seat = data.draw(st.sampled_from(SEATS), label="seat")
+    seat = data.draw(st.sampled_from(game.living_seats()), label="seat")
     stars = _stars(game)
     home = stars[game.players[seat].home_star]
 
@@ -185,7 +186,7 @@ def test_movement_phase_postconditions(data):
             old.rationale,
         )
 
-    lost_by_seat = dict.fromkeys(SEATS, 0)
+    lost_by_seat = dict.fromkeys(before.seats, 0)
     for loss in trace.hyperspace_losses:
         old = fleets[loss.fleet_id]
         assert (loss.owner, loss.ships, loss.origin, loss.dest) == (
@@ -195,7 +196,7 @@ def test_movement_phase_postconditions(data):
             old.dest,
         )
         lost_by_seat[loss.owner] += loss.ships
-    for seat in SEATS:
+    for seat in before.seats:
         assert (
             after.ships_lost_hyperspace[seat] - before.ships_lost_hyperspace[seat]
             == lost_by_seat[seat]
@@ -229,11 +230,11 @@ def test_movement_phase_postconditions(data):
     for star in after.stars:
         old = old_stars[star.id]
         assert (star.owner, star.npc_ships) == (old.owner, old.npc_ships)
-        for seat in SEATS:
+        for seat in before.seats:
             expected = old.stationed_ships.get(seat, 0) + gained.get((star.id, seat), 0)
             assert star.stationed_ships.get(seat, 0) == expected
 
-    for seat in SEATS:
+    for seat in before.seats:
         visited = before.players[seat].visited_stars | {
             a.dest for a in trace.arrivals if a.owner == seat
         }
@@ -258,8 +259,8 @@ def test_departing_ships_never_defend_origin(data):
     ships leave.
     """
     game = data.draw(played_games(max_turns=4), label="game")
-    seat = data.draw(st.sampled_from(SEATS), label="departing seat")
-    enemy = _other(seat)
+    seat = data.draw(st.sampled_from(game.living_seats()), label="departing seat")
+    enemy = _other(game, seat, data)
     orders = {seat: _nonempty_valid_orders(data, game, seat)}
     orders[enemy] = data.draw(valid_orders(game, enemy), label=f"{enemy} orders")
 
@@ -289,7 +290,7 @@ def test_departing_ships_never_defend_origin(data):
     assert any(star_id == target for star_id, _ in launched)
 
     for star_id, star in after_orders.items():
-        for s in SEATS:
+        for s in trace.before.seats:
             drop = before[star_id].stationed_ships.get(s, 0) - star.stationed_ships.get(s, 0)
             assert drop == launched.get((star_id, s), 0), (star_id, s, drop)
 
@@ -337,12 +338,12 @@ def test_seat_rng_independent_of_other_seat_orders(data):
     Both directions (A = p1, A = p2) are checked in every example.
     """
     game = data.draw(played_games(max_turns=5), label="game")
-    orders = {seat: _nonempty_valid_orders(data, game, seat) for seat in SEATS}
+    living = game.living_seats()
+    orders = {seat: _nonempty_valid_orders(data, game, seat) for seat in living}
 
-    for a in SEATS:
-        b = _other(a)
-        quiet = _seat_view(step_turn(copy.deepcopy(game), {a: orders[a], b: []}), a)
-        busy = _seat_view(step_turn(copy.deepcopy(game), {a: orders[a], b: orders[b]}), a)
+    for a in living:
+        quiet = _seat_view(step_turn(copy.deepcopy(game), {a: orders[a]}), a)
+        busy = _seat_view(step_turn(copy.deepcopy(game), dict(orders)), a)
         assert quiet["movement_rng"] == busy["movement_rng"], f"{a} movement RNG"
         assert quiet["losses"] == busy["losses"], f"{a} hyperspace losses"
         if quiet["garrisons"] == busy["garrisons"]:
@@ -366,14 +367,14 @@ def _games_with_weak_colonies(draw: st.DrawFn) -> Game:
     free = [s for s in game.stars if s.id not in homes]
     picked = draw(st.lists(st.sampled_from(free), min_size=2, max_size=6, unique_by=lambda s: s.id))
     for star in picked:
-        seat = draw(st.sampled_from(SEATS))
+        seat = draw(st.sampled_from(game.living_seats()))
         if star.base_ru >= 1 and draw(st.integers(0, 3)) > 0:
             garrison = draw(st.integers(min_value=0, max_value=star.base_ru - 1))
         else:
             garrison = draw(st.integers(min_value=star.base_ru, max_value=star.base_ru + 3))
         star.owner = seat
         star.npc_ships = 0
-        star.stationed_ships = {seat: garrison, _other(seat): 0}
+        star.stationed_ships = {s: 0 for s in game.seats} | {seat: garrison}
         game.players[seat].visited_stars.add(star.id)
     return game
 
@@ -398,13 +399,13 @@ def test_rebellion_and_production_rules(data):
         assert event.star not in events
         events[event.star] = event
 
-    lost_by_seat = dict.fromkeys(SEATS, 0)
+    lost_by_seat = dict.fromkeys(combat.seats, 0)
     for star_id, old in before.items():
         new = after[star_id]
         event = events.get(star_id)
         if event is None:
             assert (new.owner, new.npc_ships) == (old.owner, old.npc_ships)
-            for seat in SEATS:
+            for seat in combat.seats:
                 assert new.stationed_ships.get(seat, 0) == old.stationed_ships.get(seat, 0)
             continue
         owner = old.owner
@@ -423,7 +424,7 @@ def test_rebellion_and_production_rules(data):
         assert (new.owner, new.npc_ships) == (None, survivors)
         assert new.stationed_ships.get(owner, 0) == 0
         lost_by_seat[owner] += garrison
-    for seat in SEATS:
+    for seat in combat.seats:
         delta = rebellions.ships_lost_rebellion[seat] - combat.ships_lost_rebellion[seat]
         assert delta == lost_by_seat[seat]
     assert [e["star"] for e in rebellions.rebellions_last_turn] == [
@@ -436,11 +437,11 @@ def test_rebellion_and_production_rules(data):
         return
     production = trace.phase("production")
     old_stars = _stars(victory)
-    produced = dict.fromkeys(SEATS, 0)
+    produced = dict.fromkeys(victory.seats, 0)
     for star in production.stars:
         old = old_stars[star.id]
         assert (star.owner, star.npc_ships) == (old.owner, old.npc_ships)
-        for seat in SEATS:
+        for seat in victory.seats:
             gain = 0
             if old.owner == seat and star.id not in events:
                 gain = 4 if star.id in homes else old.base_ru
@@ -449,7 +450,7 @@ def test_rebellion_and_production_rules(data):
                 star.id,
                 seat,
             )
-    for seat in SEATS:
+    for seat in victory.seats:
         assert production.ships_produced[seat] - victory.ships_produced[seat] == produced[seat]
 
 
@@ -469,15 +470,17 @@ def test_victory_and_turn_counter(data):
     one or both home stars, so all four outcomes occur.
     """
     game = data.draw(played_games(max_turns=3), label="game")
-    strikers = data.draw(st.sampled_from([(), ("p1",), ("p2",), SEATS]), label="strikers")
+    living = game.living_seats()
+    strikers = data.draw(st.lists(st.sampled_from(living), unique=True), label="strikers")
     for seat in strikers:
+        target = _other(game, seat, data)
         game.fleets.append(
             Fleet(
                 id=_unused_fleet_id(game, seat, "strike"),
                 owner=seat,
                 ships=data.draw(st.integers(min_value=200, max_value=400)),
                 origin=game.players[seat].home_star,
-                dest=game.players[_other(seat)].home_star,
+                dest=game.players[target].home_star,
                 dist_remaining=1,
                 rationale=None,
             )
@@ -490,9 +493,21 @@ def test_victory_and_turn_counter(data):
         assert (snap.turn, snap.winner) == (start, None), name
 
     held = _stars(trace.phase("rebellions"))
-    p1_wins = held[game.players["p2"].home_star].owner == "p1"
-    p2_wins = held[game.players["p1"].home_star].owner == "p2"
-    expected = "draw" if p1_wins and p2_wins else "p1" if p1_wins else "p2" if p2_wins else None
+    fallen = [
+        seat
+        for seat in living
+        if held[game.players[seat].home_star].owner not in (None, seat)
+    ]
+    survivors = [seat for seat in living if seat not in fallen]
+    if len(survivors) == 1:
+        expected = survivors[0]
+    elif not survivors:
+        expected = "draw"
+    else:
+        expected = None
+    assert [r["seat"] for r in game.eliminations_last_turn] == fallen
+    assert all(game.eliminated[seat] == start for seat in fallen)
+    assert game.drawn_seats == (fallen if expected == "draw" else [])
 
     victory = trace.phase("victory")
     assert victory.turn == start + 1 == game.turn
@@ -504,3 +519,73 @@ def test_victory_and_turn_counter(data):
     else:
         assert phases[-1] == "victory"
         assert canonical_state(game) == canonical_state(victory)
+
+
+@given(st.data())
+def test_eliminated_seat_owns_nothing_after_a_non_final_elimination(data):
+    """In a 3-4 seat game one seat's home falls while two or more seats stay
+    alive: the game goes on, and from that turn the fallen seat owns no star
+    and no fleet and holds no ship anywhere. It stays out of the orders (its
+    orders are ignored), of production and of the living seats."""
+    game = data.draw(
+        played_games(max_turns=3, num_players=st.sampled_from([3, 4])), label="game"
+    )
+    living = game.living_seats()
+    if len(living) < 3:
+        return
+    victim = data.draw(st.sampled_from(living), label="victim")
+    striker = _other(game, victim, data)
+    game.fleets.append(
+        Fleet(
+            id=_unused_fleet_id(game, striker, "strike"),
+            owner=striker,
+            ships=data.draw(st.integers(min_value=200, max_value=400)),
+            origin=game.players[striker].home_star,
+            dest=game.players[victim].home_star,
+            dist_remaining=1,
+            rationale=None,
+        )
+    )
+    # The victim also has a fleet in flight and a colony, both of which must go.
+    homes = _home_stars(game)
+    colony = data.draw(st.sampled_from([s for s in game.stars if s.id not in homes]))
+    colony.owner, colony.npc_ships = victim, 0
+    colony.stationed_ships = {s: 0 for s in game.seats} | {victim: 3}
+    game.fleets.append(
+        Fleet(
+            id=_unused_fleet_id(game, victim, "flight"),
+            owner=victim,
+            ships=2,
+            origin=colony.id,
+            dest=game.players[striker].home_star,
+            dist_remaining=5,
+            rationale=None,
+        )
+    )
+    orders = data.draw(turn_orders(game), label="orders")
+    # Keep the colony and the fleet out of the way of the other seats' orders.
+    for seat in living:
+        orders[seat] = [o for o in orders[seat] if o.from_star != colony.id]
+    trace = step_turn(game, orders)
+
+    fallen = [r["seat"] for r in game.eliminations_last_turn]
+    if game.winner is not None or victim not in fallen:
+        return
+    print("COVERED")
+    assert set(game.living_seats()) == set(living) - set(fallen)
+    for after in (game, *(snap.game for snap in trace.snapshots if snap.phase == "production")):
+        for seat in fallen:
+            assert all(s.owner != seat for s in after.stars), seat
+            assert all(s.stationed_ships.get(seat, 0) == 0 for s in after.stars), seat
+            assert all(f.owner != seat for f in after.fleets), seat
+    assert game.eliminated[victim] == trace.before.turn
+
+    # The game goes on without the fallen seats; their orders are ignored.
+    nxt = data.draw(turn_orders(game), label="next orders")
+    assert set(nxt) == set(game.living_seats())
+    ghost = Order(game.players[striker].home_star, colony.id, 1)
+    step_turn(game, {**nxt, victim: [ghost]})
+    for seat in fallen:
+        assert all(s.owner != seat for s in game.stars)
+        assert all(f.owner != seat for f in game.fleets)
+        assert all(s.stationed_ships.get(seat, 0) == 0 for s in game.stars)
