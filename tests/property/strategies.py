@@ -14,17 +14,20 @@ from typing import Literal
 
 from hypothesis import strategies as st
 
+from src.engine.diplomacy import BROADCAST, MAX_MESSAGE_CHARS, OutgoingMessage
 from src.engine.map_generator import generate_map
 from src.engine.turn_executor import TurnExecutor
 from src.models.game import Game, HomePlacement
 from src.models.order import Order
 from tests.property.driver import step_turn
 
+# The two seats of a 2-player game. Games of 2-4 seats use ``game.seats``.
 SEATS: tuple[str, str] = ("p1", "p2")
 
-# Star ids that never exist on a generated map (the map uses A-P, R, S).
-# ``any_orders`` draws from these for "non-existent star" orders.
-UNKNOWN_STAR_IDS: tuple[str, ...] = ("Q", "T", "Z", "AA", "a")
+# Star ids that never exist on a generated map (ids are single letters A-Z, and
+# a 26-star map uses all of them). ``any_orders`` draws from these for
+# "non-existent star" orders; ``any_orders`` also drops any that a map has.
+UNKNOWN_STAR_IDS: tuple[str, ...] = ("AA", "a", "Q1", "ZZ", "0")
 
 OrderKind = Literal["valid", "any"]
 
@@ -44,24 +47,27 @@ def placements() -> st.SearchStrategy[HomePlacement]:
 def new_games(
     seed: st.SearchStrategy[int] | None = None,
     placement: st.SearchStrategy[HomePlacement] | None = None,
+    num_players: st.SearchStrategy[int] | None = None,
 ) -> st.SearchStrategy[Game]:
     """A fresh game ready for the first orders, exactly as ``GameEnv.reset`` leaves it.
 
-    ``generate_map(seed, home_placement)`` followed by one
+    ``generate_map(seed, home_placement, num_players)`` followed by one
     ``TurnExecutor().execute_pre_turn_logic(game)``: ``turn == 1``,
     ``winner is None``, no fleets, each seat owns only its home star with 4
-    ships. ``None`` arguments mean ``seeds()`` and ``placements()``.
+    ships. ``None`` arguments mean ``seeds()``, ``placements()`` and
+    ``st.integers(2, 4)`` (2-4 seats).
     Every drawn Game is a new object, never shared between examples.
     """
     seed_st = seeds() if seed is None else seed
     placement_st = placements() if placement is None else placement
+    players_st = st.integers(min_value=2, max_value=4) if num_players is None else num_players
 
-    def build(seed_value: int, placement_value: HomePlacement) -> Game:
-        game = generate_map(seed_value, home_placement=placement_value)
+    def build(seed_value: int, placement_value: HomePlacement, n: int) -> Game:
+        game = generate_map(seed_value, home_placement=placement_value, num_players=n)
         game, _, _, _ = TurnExecutor().execute_pre_turn_logic(game)
         return game
 
-    return st.builds(build, seed_st, placement_st)
+    return st.builds(build, seed_st, placement_st, players_st)
 
 
 def valid_orders(game: Game, player_id: str, max_orders: int = 4) -> st.SearchStrategy[list[Order]]:
@@ -115,11 +121,12 @@ def any_orders(game: Game, player_id: str, max_orders: int = 6) -> st.SearchStra
     # Snapshot of the state as passed; the draw never touches ``game``.
     stationed = _stationed(game, player_id)
     star_ids = [s.id for s in game.stars]
+    unknown_ids = tuple(u for u in UNKNOWN_STAR_IDS if u not in star_ids)
     not_owned = [sid for sid in star_ids if sid not in stationed]
     with_ships = [sid for sid, n in stationed.items() if n > 0]
 
     def other(sid: str) -> st.SearchStrategy[str]:
-        return st.sampled_from([d for d in (*star_ids, *UNKNOWN_STAR_IDS) if d != sid])
+        return st.sampled_from([d for d in (*star_ids, *unknown_ids) if d != sid])
 
     @st.composite
     def fitting(data: st.DrawFn) -> Order:
@@ -131,7 +138,7 @@ def any_orders(game: Game, player_id: str, max_orders: int = 6) -> st.SearchStra
 
     @st.composite
     def unknown_star(data: st.DrawFn) -> Order:
-        unknown = data(st.sampled_from(UNKNOWN_STAR_IDS))
+        unknown = data(st.sampled_from(unknown_ids))
         known = data(st.sampled_from(star_ids))
         ships = data(st.integers(min_value=1, max_value=50))
         if data(st.booleans()):
@@ -160,19 +167,45 @@ def any_orders(game: Game, player_id: str, max_orders: int = 6) -> st.SearchStra
 
 
 def turn_orders(game: Game, kind: OrderKind = "valid") -> st.SearchStrategy[dict[str, list[Order]]]:
-    """Orders for both seats: ``{"p1": [...], "p2": [...]}``.
+    """Orders for every living seat: ``{seat: [...]}`` keyed by ``game.living_seats()``.
 
     ``kind="valid"`` draws each seat from ``valid_orders``; ``kind="any"``
     from ``any_orders``.
     """
     per_seat = valid_orders if kind == "valid" else any_orders
-    return st.fixed_dictionaries({pid: per_seat(game, pid) for pid in SEATS})
+    return st.fixed_dictionaries({pid: per_seat(game, pid) for pid in game.living_seats()})
 
 
-def played_games(max_turns: int = 15, kind: OrderKind = "valid") -> st.SearchStrategy[Game]:
+def turn_messages(game: Game) -> st.SearchStrategy[dict[str, list[OutgoingMessage]]]:
+    """Messages for every living seat: ``{seat: [OutgoingMessage, ...]}``.
+
+    Mixes accepted and rejected messages: private ones to other seats (living
+    or eliminated), to the sender itself and to a seat that does not exist,
+    broadcasts, blank text and text longer than ``MAX_MESSAGE_CHARS``.
+    Draws from ``game`` only; never mutates it.
+    """
+    text = st.one_of(
+        st.text(min_size=1, max_size=40),
+        st.just("   "),
+        st.just("x" * (MAX_MESSAGE_CHARS + 20)),
+    )
+
+    def for_seat(seat: str) -> st.SearchStrategy[list[OutgoingMessage]]:
+        targets = [*game.seats, BROADCAST, "p9"]
+        message = st.builds(OutgoingMessage, st.sampled_from(targets), text)
+        return st.lists(message, min_size=0, max_size=3)
+
+    return st.fixed_dictionaries({seat: for_seat(seat) for seat in game.living_seats()})
+
+
+def played_games(
+    max_turns: int = 15,
+    kind: OrderKind = "valid",
+    num_players: st.SearchStrategy[int] | None = None,
+) -> st.SearchStrategy[Game]:
     """A game in progress after 0..max_turns turns of random play.
 
-    Starts from ``new_games()`` and applies ``driver.step_turn`` with
+    Starts from ``new_games(num_players=num_players)`` and applies ``driver.step_turn`` with
     ``turn_orders(game, kind)`` drawn for each turn. Guarantees:
     * ``winner is None`` (if a turn would end the game, the state from before
       that turn is returned instead);
@@ -182,7 +215,7 @@ def played_games(max_turns: int = 15, kind: OrderKind = "valid") -> st.SearchStr
 
     @st.composite
     def draw(data: st.DrawFn) -> Game:
-        game = data(new_games())
+        game = data(new_games(num_players=num_players))
         for _ in range(data(st.integers(min_value=0, max_value=max_turns))):
             trace = step_turn(game, data(turn_orders(game, kind)))
             if game.winner is not None:

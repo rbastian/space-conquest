@@ -15,13 +15,12 @@ from typing import Any
 
 from src.engine import turn_executor
 from src.engine.combat import CombatEvent, RebellionEvent
+from src.engine.diplomacy import OutgoingMessage, message_to_dict, submit_messages
 from src.engine.movement import FleetArrival, HyperspaceLoss
 from src.models.game import Game
 from src.models.order import Order
 
 PHASES: tuple[str, ...] = ("orders", "movement", "combat", "rebellions", "victory", "production")
-
-_SEATS: tuple[str, str] = ("p1", "p2")  # GameEnv.AGENTS
 
 
 @dataclass
@@ -71,7 +70,11 @@ class TurnTrace:
         raise KeyError(name)
 
 
-def step_turn(game: Game, orders: dict[str, list[Order]]) -> TurnTrace:
+def step_turn(
+    game: Game,
+    orders: dict[str, list[Order]],
+    messages: dict[str, list[OutgoingMessage]] | None = None,
+) -> TurnTrace:
     """Run one canonical turn on ``game`` (in place) and return its trace.
 
     Runs exactly what ``GameEnv.step`` runs, through the public ``TurnExecutor``
@@ -84,7 +87,10 @@ def step_turn(game: Game, orders: dict[str, list[Order]]) -> TurnTrace:
     module attributes reaches the driver. For the same game and orders the
     result equals ``GameEnv.step`` (by ``canonical_state``).
     Precondition: ``game.winner is None``. Seats missing from ``orders`` send
-    no orders.
+    no orders. Like ``GameEnv.step(actions, messages=...)``, each living seat's
+    ``messages`` are submitted (``submit_messages``) before the orders phase,
+    and the orders dict covers every living seat (eliminated seats' orders are
+    ignored).
     """
     # Looked up at call time so that patches on the module attribute reach us.
     executor = turn_executor.TurnExecutor()
@@ -95,8 +101,13 @@ def step_turn(game: Game, orders: dict[str, list[Order]]) -> TurnTrace:
     def snap(phase: str) -> None:
         snapshots.append(PhaseSnapshot(phase=phase, game=copy.deepcopy(game)))
 
-    # Same order dict GameEnv.step builds: every seat, the submitted Order objects.
-    orders_dict = {pid: list(orders.get(pid, [])) for pid in _SEATS}
+    if messages:
+        for pid in game.living_seats():
+            if messages.get(pid):
+                submit_messages(game, pid, messages[pid])
+
+    # Same order dict GameEnv.step builds: every living seat, the submitted Order objects.
+    orders_dict = {pid: list(orders.get(pid, [])) for pid in game.living_seats()}
     game = executor.execute_phase_orders(game, orders_dict)
     snap("orders")
 
@@ -147,7 +158,9 @@ def canonical_state(game: Game) -> dict[str, Any]:
       ``ships_lost_hyperspace``, ``ships_lost_rebellion``;
     * ``rng_state`` (``game.rng``) and ``seat_rng_states`` (by seat), as lists;
     * ``order_errors``, ``combats_last_turn``, ``rebellions_last_turn``,
-      ``hyperspace_losses_last_turn``, ``turn_history``.
+      ``hyperspace_losses_last_turn``, ``turn_history``;
+    * multiplayer (scon-dfw): ``num_players``, ``eliminated``, ``drawn_seats``,
+      ``eliminations_last_turn`` and ``message_log`` (list of ``message_to_dict``).
     """
     assert game.rng is not None
     return {
@@ -197,6 +210,11 @@ def canonical_state(game: Game) -> dict[str, Any]:
         "rebellions_last_turn": _jsonable(game.rebellions_last_turn),
         "hyperspace_losses_last_turn": _jsonable(game.hyperspace_losses_last_turn),
         "turn_history": _jsonable(game.turn_history),
+        "num_players": game.num_players,
+        "eliminated": dict(game.eliminated),
+        "drawn_seats": list(game.drawn_seats),
+        "eliminations_last_turn": _jsonable(game.eliminations_last_turn),
+        "message_log": [message_to_dict(m) for m in game.message_log],
     }
 
 

@@ -1,12 +1,21 @@
 # SPEC.md – Space Conquest (Simplified 4X Game)
 
 ## 1. Overview
-Two-player strategic space exploration and conquest game. Players expand from a Home Star, exploring and conquering NPC (neutral) stars to gather resources and build fleets. Victory is achieved by conquering the opponent’s Home Star.
+Strategic space exploration and conquest game for **2 to 4 players** (seats `p1`..`p4`). Seats expand from a Home Star each, exploring and conquering NPC (neutral) stars to gather resources and build fleets. A seat whose Home Star is captured is eliminated; the last seat standing wins. With 3 or 4 seats the players can also exchange free-text messages (§15).
 
 Game emphasizes deterministic combat, fog-of-war intelligence, and simultaneous movement orders.
 
+### Seats and board sizes
+| Players | Seats | Grid | Stars | NPC stars |
+|---------|-------|------|-------|-----------|
+| 2 | `p1`, `p2` | 12×10 | 18 | 16 |
+| 3 | `p1`..`p3` | 14×12 | 26 | 23 |
+| 4 | `p1`..`p4` | 14×12 | 26 | 22 |
+
+Seat order (`p1` < `p2` < `p3` < `p4`) breaks every tie (combat, listings). Sections 2–3 describe the 2-player board in detail; the 3–4 player board is described in §3, "3–4 player board". Everything else applies to every seat count unless stated otherwise.
+
 ## 2. Map & Coordinates
-- 12×10 grid (x ∈ [0..11], y ∈ [0..9]).
+- 2 players: 12×10 grid (x ∈ [0..11], y ∈ [0..9]). 3–4 players: 14×12 grid (x ∈ [0..13], y ∈ [0..11]).
 - One star per grid cell.
 - Distance metric: **Chebyshev** (`max(|dx|, |dy|)`).
 - Movement rate: 1 parsec/turn.
@@ -71,20 +80,28 @@ The 12×10 board is divided into 4 equal quadrants to ensure balanced star distr
 - **Assignment**: RU values shuffled randomly within each quadrant (preserves local variance)
 - The quadrant budgets balance total economic potential across the map.
 
+### 3–4 player board
+- **14x12** grid, **26 stars** with ids `A`..`Z` (all 26 letters, assigned randomly by the seed's RNG, like the 2-player ids). 3 players: 3 homes + 23 NPC stars; 4 players: 4 homes + 22 NPC stars.
+- Quadrants are 7×6 cells; the NPC stars are spread over the four quadrants as evenly as possible (RU values 1–3, drawn from {1,2,2,3} repeated; NPC defenders = RU, as in the 2-player game).
+- **One home per distinct corner** of the board (3 players use 3 of the 4 corners; which corners is random per seed). With `corners` placement each home lies 0–3 parsecs from its seat's corner.
+- With `random` placement the homes are random cells that are pairwise ≥ **6 parsecs** apart; each seat's corner (`corner_assignments`) is then the nearest one in the closest distinct assignment.
+- `corner_assignments` maps every seat to its corner. Home RU (4) and the starting 4 ships are as in the 2-player game.
+- Every seat has its own RNG stream (`p1`, `p2` as before; `p3`, `p4` deterministic per game seed and distinct from any `p1`/`p2` stream).
+
 ### Design Goals
-1. **Fair starting positions** use the same placement rules for both players' home stars.
+1. **Fair starting positions** use the same placement rules for every seat's home star.
 2. **Balanced economy**: Quadrants have equal total RU value (8 RU per quadrant)
 3. **Strategic variety**: Exact star positions and RU assignments vary by seed
 4. **Contested zones**: Border areas between quadrants create natural battlegrounds
 5. **Replayability**: Trillions of unique map configurations despite balanced structure
 
 ## 4. Player Setup
-Each player:
+Each seat:
 - Starts at a Class 4 Home Star (4 RU).
 - Begins with **4 ships** at the Home Star.
 - Controls a fog-of-war map:
   - `known_ru[star]` → `None | 1..4` (4 = Home Star)
-  - `known_control[star]` → `me | opp | npc | none`
+  - `known_control[star]` → `me | opp | npc | none` (`opp` is any other seat; the observation also names it in `owner_seat`)
 
 ## 5. Data Model
 ### Star
@@ -95,7 +112,7 @@ Each player:
   "x": 2,
   "y": 6,
   "base_ru": 4,
-  "owner": "p1",  // p1 | p2 | null
+  "owner": "p1",  // p1 | p2 | p3 | p4 | null
   "npc_ships": 0
 }
 ```
@@ -111,6 +128,7 @@ Each player:
 }
 ```
 ### Player
+(`id` is any seat; `known_control` uses `opp` for every other seat.)
 ```json
 {
   "id": "p1",
@@ -120,11 +138,21 @@ Each player:
 }
 ```
 
+### Game (multiplayer fields)
+- `num_players` (2–4); `seats` = the first `num_players` of `p1..p4`.
+- `eliminated`: seat → turn number of the combat phase that captured its home (empty when nobody fell).
+- `living_seats()`: the seats not in `eliminated`, in seat order.
+- `winner`: `null`, a seat id, or `"draw"`; `drawn_seats`: the seats that share a draw (seat order), `[]` otherwise.
+- `eliminations_last_turn`: one `{"seat", "captor", "home_star", "turn"}` per seat eliminated this turn (public to every living seat).
+- `message_log`: every accepted message, oldest first (§15). Saved with the game; older saves load as 2 players, empty log, nobody eliminated.
+
 ## 6. Turn Structure
 
 Each turn executes in 7 sequential phases, in this exact order: orders create fleets, movement, combat, rebellions, victory check, turn counter + 1, production. Players submit orders after seeing the results of the previous turn (combat, hyperspace losses, rebellions).
 
 ### Phase 1 – Process Orders
+- Messages (§15) are submitted just before this phase of the same turn.
+- Orders of eliminated seats are ignored; only living seats are asked for orders.
 - Players submit move orders (players see the results of the previous turn's resolution first):
 ```json
 {"moves": [
@@ -162,20 +190,26 @@ Each turn executes in 7 sequential phases, in this exact order: orders create fl
 
 ### Phase 3 – Combat Resolution
 - Merge same-owner fleets at each star.
-- For every star with opposing fleets:
-  - Compare ship counts:
-    - Higher number **wins**.
-    - Lower number **loses all** (no retreat).
-    - Winner loses `ceil(loser/2)` ships.
-    - **Tie** → mutual destruction (both fleets = 0).
-  - If winner survives and didn't own star, gains control.
-
-**Combat Events:** All combat results are stored in `game.combats_last_turn` and displayed to players before they submit the next turn's orders.
+- Each star is resolved on its own, in pairwise duels. Every duel uses the same rule:
+  - Compare ship counts: higher number **wins**, lower number **loses all** (no retreat).
+  - Winner loses `ceil(loser/2)` ships.
+  - **Tie** → mutual destruction (both sides = 0).
+- A star with a single side present passes to that side without a fight.
+- **Pairwise rule at a player-held or empty star** (every seat count; with 2 seats this is the original rule):
+  1. The *holder* is the seat that owns the star and still has ships there. If nobody holds it (no owner, or the owner's ships left), there is no holder.
+  2. The other seats present are the *attackers*. They fight the holder one at a time, **largest force first**; seat order breaks ties.
+  3. Each duel is `resolve_combat(attacker, holder)`; the winner, with its survivors, becomes the holder for the next duel.
+  4. If the holder is destroyed (or there was none), the largest remaining attacker holds without a fight, and the rest fight it in order.
+  5. The seat left holding the star owns it afterwards; if everything is destroyed the star has no owner.
+- **Event labels:** in a duel with a real holder the holder is the `defender`. In a duel between two fresh sides (no holder, or the holder was just destroyed) the seat earlier in seat order is the `attacker`, so with 2 seats `p1` attacks `p2`. Ship counts never depend on the labels.
+- **NPC stars** follow their own order, see §7 (the seats fight each other first, the survivor then fights the NPC garrison).
+- **Combat Events:** one record per duel, in duel order, in `game.combats_last_turn` (`star_id`, `star_name`, `combat_type` (`"npc"` for a duel against the NPC, else `"pvp"`), `attacker` (a seat id), `defender` (a seat id or `"npc"`), ships, survivors and losses of both sides, `winner`, `control_before` (the star's owner before that duel), `control_after`, `simultaneous` (a PvP duel at a star nobody controlled before it)). Ships lost in combat are counted per seat in `ships_lost_combat`. Results are displayed to players before they submit the next turn's orders.
+- **Visibility:** a seat sees every duel record of each star where it fought in at least one duel this turn (as attacker or defender), and no other combat.
 
 ### Phase 4 – Rebellions
 Rebellions are rolled right after combat and BEFORE the victory check.
 - For each star controlled by a player:
-  - **Home stars are immune to rebellion** regardless of garrison strength
+  - **Home stars (of any seat) are immune to rebellion** regardless of garrison strength
   - **For non-home stars**: If stationed ships < RU → 50% chance of rebellion
   - On 4–6 (d6), rebellion spawns RU rebel ships.
   - Resolve combat vs stationed ships (standard combat rules).
@@ -185,8 +219,11 @@ Rebellions are rolled right after combat and BEFORE the victory check.
 
 ### Phase 5 – Victory Assessment
 Runs after combat and rebellions.
-- If a player wins combat at opponent's Home Star → **immediate victory**.
-- If both capture enemy home stars on same turn → **draw**.
+- **Elimination:** a living seat whose Home Star is owned by another seat is eliminated this turn (`eliminated[seat] = turn`). The captor keeps the home star. Elimination is recorded in `eliminations_last_turn`.
+- **Winner:** if exactly one living seat is left, it wins (`winner = seat`).
+- **Draw:** if every seat that was alive falls on the same turn, `winner = "draw"` and `drawn_seats` lists them (seat order). In a 2-player game a mutual home capture is therefore a draw.
+- **The game goes on** when two or more seats are still alive. Then each eliminated seat is cleaned up: every other star it owned turns neutral and its garrison there becomes the NPC defenders (`npc_ships`); its fleets in flight are removed; any ships it still has at other stars are removed. From then on it owns no star and no fleet, its orders are ignored, and it gets no production.
+- **No cleanup on the deciding turn:** when the turn produces a winner or a draw, the post-combat state is left as it is (so a 2-player final state is the same as it always was).
 - **If victory occurs:** Game ends immediately. Production (Phase 7) is skipped.
 
 ### Phase 6 – Turn Counter
@@ -194,8 +231,8 @@ Runs after combat and rebellions.
 
 ### Phase 7 – Production
 Runs after the victory check and the turn counter increment, and only if the game has no winner.
-- For each controlled star that did NOT rebel this turn:
-  - Home stars: Always produce +4 ships (immune to rebellion)
+- For each controlled star that did NOT rebel this turn (eliminated seats own nothing and produce nothing):
+  - Home stars (including a captured home star, which keeps producing for its captor): Always produce +4 ships (immune to rebellion)
   - Non-home stars: +RU ships
   - Ships spawn at that star and add to `stationed_ships`.
 - A star that rebelled this turn produces NOTHING this turn, whether or not the rebels won. (A star that reverted to NPC control has no owner and so does not produce either.)
@@ -214,30 +251,30 @@ Runs after the victory check and the turn counter increment, and only if the gam
 - If equal → mutual destruction.
 - NPCs do **not** rebuild or regenerate.
 
-### Simultaneous Player Arrival at NPC Stars
+### Arrival of several seats at NPC Stars (the NPC-star order)
 
-When both players' fleets arrive at an NPC-controlled star on the same turn, combat is resolved in this sequence:
+When fleets of two or more seats are at an NPC-controlled star on the same turn, combat is resolved in this sequence (this is the rule for every seat count; it is *not* "defender first" — the NPC garrison fights last):
 
 **Combat Sequence**:
-1. **Player vs Player Combat** (First):
-   - The two arriving fleets fight each other using standard PvP combat rules
-   - Higher ship count wins, loser is eliminated
+1. **Seat vs seat combat** (First):
+   - The seats present fight each other pairwise with no holder: the largest force takes the star without a fight and the others fight it one at a time, largest first (seat order on ties); the winner of each duel carries its survivors on (see Phase 3).
    - Winner loses `ceil(loser/2)` ships
-   - Tie → mutual destruction, star becomes uncontrolled (no NPC combat)
+   - Tie → mutual destruction; if no seat is left, star stays NPC-controlled with its full garrison (no NPC combat)
 
-2. **Winner vs NPC Combat** (Second):
-   - If there's a PvP winner with surviving ships, they fight the NPC garrison
+2. **Survivor vs NPC Combat** (Second):
+   - If a seat survived with surviving ships, they fight the NPC garrison
    - Standard NPC combat rules apply
    - Winner gains control of the star
    - If winner loses or ties with NPC, star remains/becomes NPC-controlled
 
-**Rationale**: Players compete for the star first; the victor then faces the garrison.
+**Rationale**: Players compete for the star first; the victor then faces the garrison. A single seat arriving at an NPC star fights only the garrison. The NPC duel is an event with `combat_type = "npc"`, the surviving seat as `attacker` and `"npc"` as `defender`.
 
 **Example**:
 ```
 P1: 3 ships arrive
 P2: 4 ships arrive
 NPC: 2 defenders
+(P3, P4, if present: nobody arrives)
 
 Phase 1 (PvP):
   3 vs 4 → P2 wins
@@ -277,12 +314,13 @@ Example:
 ```
 
 ## 10. Victory Condition
-- Capture opponent’s Home Star by winning combat there.
-- Immediate win; no need to hold it.
-- Simultaneous captures = draw.
+- Capture another seat's Home Star by winning combat there; the owner is **eliminated** and you keep the home. No need to hold it afterwards.
+- The **last living seat wins**. In a 3–4 player game the game continues after an elimination (cleanup in Phase 5) until one seat is left.
+- If all living seats fall on the same turn it is a **draw** (`winner = "draw"`, `drawn_seats`); a 2-player simultaneous capture is a draw.
+- If the turn limit (`max_turns`) is reached with no winner, the game is truncated (no winner, no draw).
 
 ## 11. Object Model
-- `Game` – orchestrates turns, RNG, serialization.
+- `Game` – orchestrates turns, RNG, serialization, seats, eliminations and the message log.
 - `Player` – manages orders, knowledge, fleets.
 - `Star` – holds static info + dynamic ownership.
 - `Fleet` – tracks ships in transit.
@@ -296,7 +334,12 @@ Example:
   "turn": 7,
   "stars": [...],
   "fleets": [...],
-  "players": [...]
+  "players": [...],
+  "num_players": 3,
+  "eliminated": {},
+  "drawn_seats": [],
+  "eliminations_last_turn": [],
+  "message_log": []
 }
 ```
 
@@ -305,16 +348,21 @@ Unit tests must verify:
 - Combat outcomes (including tie rule).
 - Hyperspace loss applied before arrival.
 - Rebellion trigger probability and resolution.
-- Victory conditions.
+- Victory conditions, elimination and draws for 2–4 seats.
+- Combat conservation per duel and the pairwise/NPC-star order.
+- Private messages visible only to sender and recipient.
 - Fog-of-war updates on arrival.
 - Deterministic setup given a seed.
 
 ## 14. Default Constants
 | Constant | Value | Description |
 |-----------|--------|-------------|
-| GRID_X | 12 | Columns |
-| GRID_Y | 10 | Rows |
-| NUM_STARS | 18 | Total stars |
+| GRID_X | 12 (14 for 3–4 players) | Columns |
+| GRID_Y | 10 (12 for 3–4 players) | Rows |
+| NUM_STARS | 18 (26 for 3–4 players) | Total stars |
+| MIN_PLAYERS / MAX_PLAYERS | 2 / 4 | Seats per game |
+| RANDOM_HOME_MIN_DISTANCE | 6 | Minimum distance between homes with random placement |
+| MAX_MESSAGE_CHARS | 500 | Longest accepted message text |
 | HOME_RU | 4 | Home Star resource units |
 | NPC_RU_RANGE | [1,3] | NPC resource unit range |
 | HYPERSPACE_LOSS_BASE | 0.02 | Base constant of the n log n hyperspace loss formula (§8) |
@@ -333,10 +381,29 @@ Risk grows faster than distance (n log n), so a long journey is disproportionate
 - Distance 3: 9.51% (favorable for expansion)
 - Distance 5: 23.22% (reasonable for contested stars)
 - Distance 8: 48.00% (a heavy gamble)
-- Distance 11: 76.11% (maximum range on this board)
+- Distance 11: 76.11% (maximum range on the 12×10 board; the longest trip on the 14×12 board is distance 13)
 
 **Mechanical Clarification**:
 The roll applies to the ENTIRE FLEET as a binary survival roll, not to individual ships. A fleet arrives with all of its ships or none of them, never with partial losses.
+
+## 15. Diplomacy and Rewards
+
+### Messages (free-text diplomacy)
+- Messages are offered to the players of 3–4 seat games; the engine itself accepts them for any seat count. A message is `{to, text}`: `to` is a seat id or `"all"` (a **broadcast** to every other living seat).
+- Messages are submitted during turn T, before the orders phase, and are **delivered at the start of turn T+1**: they appear in the recipients' observation (`messages_received`) and the sender's (`messages_sent`).
+- Limits per sender and turn: at most one message per recipient; a broadcast is the only message that turn. Text empty after stripping is rejected; text longer than **500 characters** is truncated to 500 (not rejected). A message to oneself, to a non-existent seat or to an eliminated seat is rejected, and an eliminated seat cannot send. Rejections are reported, never crash.
+- **Privacy:** a private message is visible only to its sender and its recipient; a broadcast to its sender and every recipient. No other seat ever sees it. Eliminated seats are never a sender or recipient after they fall. Messages never touch the RNG streams.
+- Promises are **not binding**: the engine enforces nothing a message says. Messages are recorded in the trajectory logs and the saved game.
+- Public information for every seat: who is eliminated and when (`eliminated`, `eliminations_last_turn`), the number of players, and the seat list.
+
+### Observations (fog of war with several seats)
+- A seat sees a star's owner only on stars it owns or has visited (`owner` = `me` | `opponent` | `npc` | none, plus `owner_seat`, the owner's seat id when `owner` is `me` or `opponent`). Ship counts of other seats are never shown; fleets and events of other seats are not shown.
+
+### Rewards (`GameEnv`)
+- `step` returns one entry per seat alive at the **start** of the step. A seat eliminated in the step is terminated and leaves `agents`.
+- Sparse rewards: **winner +1.0**; a seat eliminated this step **−1.0** (on its own turn), except seats that share a **draw**, who get **0.0**; every other seat 0.0.
+- When the game ends (winner or draw) every seat of the step is terminated; when `max_turns` is reached without a winner the surviving seats are truncated (reward 0.0).
+- Shaped rewards exist only for 2 players (a `ValueError` for 3–4 seats); 2-player rewards are unchanged.
 
 ---
 This specification provides all parameters and state models required for a Python implementation of the Space Conquest game engine and deterministic simulation.
