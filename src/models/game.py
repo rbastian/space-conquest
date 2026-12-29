@@ -1,12 +1,16 @@
 """Game state container."""
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from ..utils import GameRNG
+from .seat_ids import SEAT_IDS
 from .fleet import Fleet
 from .player import Player
 from .star import Star
+
+if TYPE_CHECKING:
+    from ..engine.diplomacy import Message
 
 HomePlacement = Literal["corners", "random"]
 
@@ -24,16 +28,14 @@ class Game:
     turn: int  # Current turn number
     stars: list[Star] = field(default_factory=list)  # All stars
     fleets: list[Fleet] = field(default_factory=list)  # All fleets
-    players: dict[str, Player] = field(default_factory=dict)  # "p1" and "p2"
+    players: dict[str, Player] = field(default_factory=dict)  # one per seat
     rng: GameRNG | None = None  # Map generation only
     seat_rng: dict[str, GameRNG] = field(init=False)
-    winner: str | None = None  # "p1", "p2", "draw", or None
+    winner: str | None = None  # a seat id, "draw", or None
     turn_history: list[dict] = field(
         default_factory=list
     )  # Event log for replay (format: [{"turn": N, "events": [...]}])
-    fleet_counter: dict[str, int] = field(
-        default_factory=lambda: {"p1": 0, "p2": 0}
-    )  # Fleet ID generation
+    fleet_counter: dict[str, int] = field(default_factory=dict)  # Fleet ID generation
     order_errors: dict[str, list[str]] = field(
         default_factory=dict
     )  # Player ID -> list of order error messages
@@ -45,22 +47,43 @@ class Game:
         default_factory=list
     )  # Hyperspace loss events from previous turn
     rebellion_explanation_shown: dict[str, bool] = field(
-        default_factory=lambda: {"p1": False, "p2": False}
+        default_factory=dict
     )  # Track if rebellion explanation has been shown to each player
     corner_assignments: dict[str, tuple[int, int]] | None = (
         None  # Player to corner mapping (for replay analysis)
     )
     # Game-wide statistics tracking
-    ships_produced: dict[str, int] = field(default_factory=lambda: {"p1": 0, "p2": 0})
-    ships_lost_combat: dict[str, int] = field(default_factory=lambda: {"p1": 0, "p2": 0})
-    ships_lost_hyperspace: dict[str, int] = field(default_factory=lambda: {"p1": 0, "p2": 0})
-    ships_lost_rebellion: dict[str, int] = field(default_factory=lambda: {"p1": 0, "p2": 0})
+    ships_produced: dict[str, int] = field(default_factory=dict)
+    ships_lost_combat: dict[str, int] = field(default_factory=dict)
+    ships_lost_hyperspace: dict[str, int] = field(default_factory=dict)
+    ships_lost_rebellion: dict[str, int] = field(default_factory=dict)
 
     home_placement: HomePlacement = "corners"
     # Controller spec per seat, bound by the match runner so names can follow who plays.
-    controller_specs: dict[str, str] = field(
-        default_factory=lambda: {"p1": "human", "p2": "human"}, compare=False, repr=False
-    )
+    controller_specs: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    # Number of seats (2..4); seats are seat_ids(num_players).
+    num_players: int = 2
+    # Seat -> turn its home star was captured (game.turn during that combat phase).
+    eliminated: dict[str, int] = field(default_factory=dict)
+    # Seats sharing a draw (winner == "draw"), seat order; [] otherwise.
+    drawn_seats: list[str] = field(default_factory=list)
+    # One {"seat", "captor", "home_star", "turn"} dict per seat eliminated this turn.
+    eliminations_last_turn: list[dict] = field(default_factory=list)
+    # Accepted diplomacy messages, oldest first (src/engine/diplomacy.py).
+    message_log: "list[Message]" = field(default_factory=list)
+
+    @property
+    def seats(self) -> tuple[str, ...]:
+        """Seat ids of this game, in seat order."""
+        return SEAT_IDS[: self.num_players]
+
+    def living_seats(self) -> tuple[str, ...]:
+        """Seats not eliminated, in seat order."""
+        return tuple(seat for seat in self.seats if seat not in self.eliminated)
+
+    def is_alive(self, seat: str) -> bool:
+        """True if ``seat`` is a seat of this game and not eliminated."""
+        return seat in self.seats and seat not in self.eliminated
 
     def duration(self, max_turns: int) -> int:
         """Return the deciding combat turn (including a draw), or the cap at truncation."""
@@ -68,13 +91,34 @@ class Game:
 
     def __post_init__(self):
         """Initialize the map stream and independent gameplay streams."""
+        if not (2 <= self.num_players <= len(SEAT_IDS)):
+            raise ValueError(f"Invalid num_players: {self.num_players} (must be 2-4)")
+        seats = self.seats
+        # Per-seat dicts not given get one entry per seat, initialized as p1's.
+        for name, empty in (
+            ("fleet_counter", 0),
+            ("ships_produced", 0),
+            ("ships_lost_combat", 0),
+            ("ships_lost_hyperspace", 0),
+            ("ships_lost_rebellion", 0),
+            ("rebellion_explanation_shown", False),
+            ("controller_specs", "human"),
+        ):
+            if not getattr(self, name):
+                setattr(self, name, dict.fromkeys(seats, empty))
         if self.rng is None:
             self.rng = GameRNG(self.seed)
         # Random uses the absolute value of integer seeds. Encode the sign
         # before reserving the low bit for the seat.
         seed_id = 2 * self.seed if self.seed >= 0 else -2 * self.seed - 1
         self.seat_rng = {"p1": GameRNG(2 * seed_id + 1), "p2": GameRNG(2 * seed_id + 2)}
+        # p3/p4: str seeds, so no game's integer p1/p2 seed can produce the same stream
+        # (Random seeds with abs(int), so negative ints would collide).
+        for seat in seats[2:]:
+            self.seat_rng[seat] = GameRNG(f"seat:{seat}:{seed_id}")
         if self.turn < 0:
             raise ValueError(f"Invalid turn: {self.turn} (must be >= 0)")
-        if self.winner not in (None, "p1", "p2", "draw"):
-            raise ValueError(f"Invalid winner: {self.winner} (must be None, 'p1', 'p2', or 'draw')")
+        if self.winner is not None and self.winner != "draw" and self.winner not in seats:
+            raise ValueError(
+                f"Invalid winner: {self.winner} (must be None, 'draw', or one of {seats})"
+            )

@@ -37,15 +37,18 @@ Game model changes the engine piece makes (``src/models/game.py``):
 
 from __future__ import annotations
 
+from ..models.seat_ids import SEAT_IDS as _SEAT_IDS
+
 # Seat ids in seat order. Seat order breaks every tie (combat, listing, display).
-SEAT_IDS: tuple[str, ...] = ("p1", "p2", "p3", "p4")
+SEAT_IDS: tuple[str, ...] = _SEAT_IDS
 MIN_PLAYERS = 2
 MAX_PLAYERS = 4
 
 
 def seat_ids(num_players: int) -> tuple[str, ...]:
     """The first ``num_players`` seats, e.g. 3 -> ("p1", "p2", "p3"). ValueError outside 2..4."""
-    raise NotImplementedError("scon-dfw engine piece")
+    _check(num_players)
+    return SEAT_IDS[:num_players]
 
 
 def board_size(num_players: int) -> tuple[int, int, int]:
@@ -53,4 +56,12 @@ def board_size(num_players: int) -> tuple[int, int, int]:
 
     ValueError outside 2..4.
     """
-    raise NotImplementedError("scon-dfw engine piece")
+    _check(num_players)
+    return (12, 10, 18) if num_players == 2 else (14, 12, 26)
+
+
+def _check(num_players: int) -> None:
+    if not (MIN_PLAYERS <= num_players <= MAX_PLAYERS):
+        raise ValueError(
+            f"Invalid num_players: {num_players} (must be {MIN_PLAYERS}-{MAX_PLAYERS})"
+        )

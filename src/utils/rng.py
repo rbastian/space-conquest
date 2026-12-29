@@ -10,11 +10,12 @@ class GameRNG:
     deterministic behavior when using the same seed.
     """
 
-    def __init__(self, seed: int):
+    def __init__(self, seed: int | str):
         """Initialize RNG with given seed.
 
         Args:
-            seed: Integer seed for deterministic randomness
+            seed: Integer seed for deterministic randomness (a str seed gives a
+                stream no integer seed produces; used for seats p3/p4)
         """
         self.seed = seed
         self.rng = random.Random(seed)
