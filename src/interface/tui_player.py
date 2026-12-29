@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from queue import SimpleQueue
 from threading import Thread
 
+from ..engine.diplomacy import OutgoingMessage
 from ..models.game import Game
 from ..models.order import Order
 from .tui_app import SpaceConquestTUI
@@ -24,6 +25,7 @@ class TUISession:
     def __init__(self, game: Game, player_id: str, play: Callable[[], None]):
         self.app = SpaceConquestTUI(game, player_id, session=self)
         self.play = play
+        self.outgoing: dict[str, list[OutgoingMessage]] = {}
         self.replies: SimpleQueue[list[Order] | BaseException | None] = SimpleQueue()
         self.worker = Thread(target=self._play, name="game-loop")
         self.error: BaseException | None = None
@@ -61,6 +63,10 @@ class TUISession:
         # The engine mutates Game in place. Commands must always see one complete turn.
         self.app.call_later(self.app.begin_turn, deepcopy(game), player_id)
         return self._wait_for_orders()
+
+    def pop_messages(self, player_id: str) -> list[OutgoingMessage]:
+        """Messages the human at ``player_id`` queued with their last orders."""
+        return self.outgoing.pop(player_id, [])
 
     def ai_orders(self, game: Game, name: str, choose: Callable[[], list[Order]]) -> list[Order]:
         # A blocking controller cannot be interrupted by Textual. Only its reply

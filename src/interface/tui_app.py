@@ -17,6 +17,7 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal, VerticalScroll
 from textual.widgets import Footer, Header, Input, RichLog, Static
 
+from ..engine.diplomacy import BROADCAST, OutgoingMessage
 from ..env.observation import build_observation
 from ..models.game import Game
 from ..models.order import Order
@@ -313,6 +314,7 @@ class SpaceConquestTUI(App):
         self.display_manager = DisplayManager()
         self.parser = CommandParser()
         self.orders: list[Order] = []
+        self.messages: list[OutgoingMessage] = []
         self.commitment_tracker: dict[str, int] = {}
 
     def compose(self) -> ComposeResult:
@@ -379,7 +381,16 @@ class SpaceConquestTUI(App):
         terminal.show_info(f"[bold cyan]Turn {game.turn} - {seat_name}[/bold cyan]")
         terminal.show_info(escape(self.display_manager.format_matchup(game)))
         terminal.write("")
+        self.messages.clear()
         obs = build_observation(game, player_id)
+        names = self.display_manager.seat_names(game)
+        for message in obs.messages_received:
+            kind = "to all" if message.broadcast else "to you"
+            terminal.show_info(
+                escape(
+                    f'Message from {names[message.sender]} ({message.sender}) {kind}: "{message.text}"'
+                )
+            )
         for event in obs.combats_last_turn:
             terminal.add_combat_report(SimpleNamespace(**event), game, player_id)
         for loss in obs.hyperspace_losses_last_turn:
@@ -416,10 +427,10 @@ class SpaceConquestTUI(App):
         self.query_one("#terminal_container").display = False
         self.query_one(Footer).display = False
         if game.winner == "draw":
-            outcome = "Draw! Both home stars were captured."
+            outcome = "Draw! The last home stars fell together."
         elif game.winner:
             winner = self.display_manager._get_display_name(game.winner, game)
-            outcome = f"{winner} wins by capturing the enemy home star!"
+            outcome = f"{winner} wins by capturing the enemy home stars!"
         else:
             outcome = f"Turn cap ({turns}) reached without a winner."
         heading = (
@@ -569,7 +580,9 @@ class SpaceConquestTUI(App):
             terminal.write("")
             self.accepting_orders = False
             orders = self.get_orders()
+            messages, self.messages = self.messages, []
             if self.session:
+                self.session.outgoing[self.player_id] = messages
                 self.session.replies.put(orders)
             else:
                 self.exit(orders)
@@ -588,13 +601,22 @@ class SpaceConquestTUI(App):
 
         # Try to parse as order
         try:
+            message = self.parser.parse_message(command)
+            if message is not None:
+                if message.to != BROADCAST and message.to not in self.game.seats:
+                    terminal.show_response(f"No seat {message.to} in this game", is_error=True)
+                else:
+                    self.messages.append(message)
+                    terminal.show_response(f"Message queued for {message.to}: {message.text}")
+                self.set_focus_to_input()
+                return
             order = self.parser.parse(command)
 
             if order is None:
                 unknown_cmd = cmd_lower.split()[0] if cmd_lower.split() else cmd_lower
                 terminal.show_response(f"Unknown command: '{unknown_cmd}'", is_error=True)
                 terminal.show_info(
-                    "Available commands: move, done, list, clear, help, status, inspect, events, quit"
+                    "Available commands: move, msg, done, list, clear, help, status, inspect, events, quit"
                 )
                 terminal.write("")
                 self.set_focus_to_input()
@@ -627,7 +649,7 @@ class SpaceConquestTUI(App):
             terminal.show_response(f"Error: {message}", is_error=True)
             if e.error_type == ErrorType.UNKNOWN_COMMAND:
                 terminal.show_info(
-                    "Available commands: move, done, list, clear, help, status, inspect, events, quit"
+                    "Available commands: move, msg, done, list, clear, help, status, inspect, events, quit"
                 )
                 terminal.show_info("Example: move 5 ships from A to B")
                 terminal.write("")
@@ -759,6 +781,9 @@ class SpaceConquestTUI(App):
         )
         terminal.show_info(
             "  [cyan]clear[/cyan]                                - Remove all queued orders"
+        )
+        terminal.show_info(
+            "  [cyan]msg <seat|all> <text>[/cyan]                - Send a message (read next turn)"
         )
         terminal.show_info(
             "  [cyan]help[/cyan]                                 - Show this help message"
