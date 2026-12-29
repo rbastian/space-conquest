@@ -122,3 +122,33 @@ class Game:
             raise ValueError(
                 f"Invalid winner: {self.winner} (must be None, 'draw', or one of {seats})"
             )
+        self._validate_stars()
+
+    def _validate_stars(self) -> None:
+        """Check every star against this game's own board size and seats."""
+        from ..engine.seats import board_size
+
+        width, height, _ = board_size(self.num_players)
+        seats = self.seats
+        for star in self.stars:
+            if not (0 <= star.x < width):
+                raise ValueError(
+                    f"Star {star.id}: x={star.x} is outside the {width}x{height} board "
+                    f"of a {self.num_players}-player game (must be 0-{width - 1})"
+                )
+            if not (0 <= star.y < height):
+                raise ValueError(
+                    f"Star {star.id}: y={star.y} is outside the {width}x{height} board "
+                    f"of a {self.num_players}-player game (must be 0-{height - 1})"
+                )
+            if star.owner is not None and star.owner not in seats:
+                raise ValueError(
+                    f"Star {star.id}: owner {star.owner} is not a seat of this game "
+                    f"(must be None or one of {seats})"
+                )
+            extra = [k for k in star.stationed_ships if k not in seats]
+            if extra:
+                raise ValueError(
+                    f"Star {star.id}: stationed_ships has {extra}, not seats of this game "
+                    f"(must be among {seats})"
+                )
