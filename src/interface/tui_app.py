@@ -305,7 +305,7 @@ class SpaceConquestTUI(App):
         """
         super().__init__(*args, **kwargs)
         self.session = session
-        self.humans = session.humans if session else {player_id}
+        self.humans = {player_id}
         self.spectating = False
         self.accepting_orders = False
         self.finished = False
@@ -628,6 +628,7 @@ class SpaceConquestTUI(App):
                 terminal.show_response(f"Submitted {count} order{'s' if count != 1 else ''}")
             terminal.write("")
             self.accepting_orders = False
+            self.query_one("#prompt_label", Static).update("")
             orders = self.get_orders()
             messages, self.messages = self.messages, []
             if self.session:

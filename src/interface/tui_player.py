@@ -22,8 +22,7 @@ class TUIPlayer:
 class TUISession:
     """One outstanding order request at a time, in the engine's seat order."""
 
-    def __init__(self, game: Game, player_id: str, play: Callable[[], None], humans: set[str]):
-        self.humans = humans
+    def __init__(self, game: Game, player_id: str, play: Callable[[], None]):
         self.app = SpaceConquestTUI(game, player_id, session=self)
         self.play = play
         self.outgoing: dict[str, list[OutgoingMessage]] = {}

@@ -104,12 +104,6 @@ class GameOrchestrator:
             for seat, controller in zip(game.seats, controllers, strict=False)
             if controller is not None
         }
-        self.humans = {
-            pid
-            for pid, player in self.players.items()
-            if not isinstance(player, ControllerAdapter)
-            and is_human_spec(self.controller_specs[pid])
-        }
         self.message_errors: dict[str, list[str]] = {}
         self.turn_executor = TurnExecutor()
         self.display = DisplayManager()
@@ -118,6 +112,15 @@ class GameOrchestrator:
         self.last_combat_events = []
         self.last_hyperspace_losses = []
         self.last_rebellion_events = []
+
+    @property
+    def humans(self) -> set[str]:
+        return {
+            pid
+            for pid, player in self.players.items()
+            if not isinstance(player, ControllerAdapter)
+            and is_human_spec(self.controller_specs[pid])
+        }
 
     def run(self) -> Game:
         """Main game loop."""
@@ -149,8 +152,9 @@ class GameOrchestrator:
                     )
                     if human:
                         self.tui = TUISession(
-                            self.game, human.player_id, partial(self._run_turns, log), self.humans
+                            self.game, human.player_id, partial(self._run_turns, log)
                         )
+                        self.tui.app.humans = self.humans
                         self.tui.run()
                         return self.game
                 self._run_turns(log)
@@ -291,7 +295,8 @@ class GameOrchestrator:
         self._outgoing: dict[str, list] = {}
         names = player_display_names(self.controller_specs, self.game.seed)
         living = self.game.living_seats()
-        if self.tui and self.humans.isdisjoint(living):
+        humans = self.humans
+        if self.tui and humans and humans.isdisjoint(living):
             report = self.display.format_final_turn(
                 self.game,
                 self.last_combat_events,
@@ -302,7 +307,7 @@ class GameOrchestrator:
             self.tui.spectate(self.game, report)
         for pid in living:
             controller = self.players[pid]
-            if self.tui and pid in self.humans:
+            if self.tui and pid in humans:
                 orders[pid] = self.tui.human_orders(self.game, pid)
                 self._outgoing[pid] = self.tui.pop_messages(pid)
                 continue
