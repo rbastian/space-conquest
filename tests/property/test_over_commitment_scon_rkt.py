@@ -64,5 +64,6 @@ def _game_with_spare_star():
 def test_ac1_ac2_over_commitment_property_survives_spare_order_to_own_star() -> None:
     """AC1/AC2: the unlucky draw (spare order's destination is its own origin) no longer crashes."""
     game = _game_with_spare_star()
-    inner = test_orders.test_over_commitment_rejects_whole_set.hypothesis.inner_test
+    # @given adds .hypothesis at runtime but declares a plain callable.
+    inner = test_orders.test_over_commitment_rejects_whole_set.hypothesis.inner_test  # ty: ignore[missing-attribute]
     inner(_ScriptedData(game))
