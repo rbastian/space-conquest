@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..engine.diplomacy import message_from_dict, message_to_dict
+from ..engine.seats import seat_ids
 from ..models.fleet import Fleet
 from ..models.game import Game
 from ..models.player import Player
@@ -100,6 +102,11 @@ def _serialize_game(game: Game) -> dict[str, Any]:
         "ships_lost_combat": game.ships_lost_combat,
         "ships_lost_hyperspace": game.ships_lost_hyperspace,
         "ships_lost_rebellion": game.ships_lost_rebellion,
+        "num_players": game.num_players,
+        "eliminated": game.eliminated,
+        "drawn_seats": game.drawn_seats,
+        "eliminations_last_turn": game.eliminations_last_turn,
+        "message_log": [message_to_dict(m) for m in game.message_log],
     }
 
 
@@ -119,7 +126,14 @@ def _deserialize_game(data: dict[str, Any]) -> Game:
 
     # Create game object
     corners = data.get("corner_assignments")
+    num_players = data.get("num_players", 2)
+    seat_zero = dict.fromkeys(seat_ids(num_players), 0)
     game = Game(
+        num_players=num_players,
+        eliminated=dict(data.get("eliminated", {})),
+        drawn_seats=list(data.get("drawn_seats", [])),
+        eliminations_last_turn=list(data.get("eliminations_last_turn", [])),
+        message_log=[message_from_dict(m) for m in data.get("message_log", [])],
         seed=data["seed"],
         home_placement=data.get("home_placement", "corners"),
         corner_assignments=(
@@ -132,11 +146,11 @@ def _deserialize_game(data: dict[str, Any]) -> Game:
         rng=rng,
         winner=data.get("winner"),
         turn_history=data.get("turn_history", []),
-        fleet_counter=data.get("fleet_counter", {"p1": 0, "p2": 0}),
-        ships_produced=data.get("ships_produced", {"p1": 0, "p2": 0}),
-        ships_lost_combat=data.get("ships_lost_combat", {"p1": 0, "p2": 0}),
-        ships_lost_hyperspace=data.get("ships_lost_hyperspace", {"p1": 0, "p2": 0}),
-        ships_lost_rebellion=data.get("ships_lost_rebellion", {"p1": 0, "p2": 0}),
+        fleet_counter=data.get("fleet_counter", dict(seat_zero)),
+        ships_produced=data.get("ships_produced", dict(seat_zero)),
+        ships_lost_combat=data.get("ships_lost_combat", dict(seat_zero)),
+        ships_lost_hyperspace=data.get("ships_lost_hyperspace", dict(seat_zero)),
+        ships_lost_rebellion=data.get("ships_lost_rebellion", dict(seat_zero)),
     )
 
     for seat, state in data.get("seat_rng_states", {}).items():

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from ..engine.diplomacy import OutgoingMessage, submit_messages
 from ..engine.map_generator import generate_map
+from ..engine.seats import seat_ids
 from ..engine.turn_executor import TurnExecutor
 from ..models.game import Game, HomePlacement
 from ..models.order import Order
@@ -12,7 +14,7 @@ from .observation import PlayerObservation, build_observation
 
 
 class GameEnv:
-    """Two-player simultaneous-move parallel environment without external RL deps."""
+    """2-4 seat simultaneous-move parallel environment without external RL deps."""
 
     AGENTS: tuple[str, str] = ("p1", "p2")
 
@@ -23,18 +25,23 @@ class GameEnv:
         default_seed: int = 42,
         home_placement: HomePlacement = "corners",
         controller_specs: dict[str, str] | None = None,
+        num_players: int = 2,
     ) -> None:
         if max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {max_turns}")
         if reward_mode not in ("sparse", "shaped"):
             raise ValueError(f"reward_mode must be 'sparse' or 'shaped', got {reward_mode!r}")
+        seats = seat_ids(num_players)
+        if reward_mode == "shaped" and num_players >= 3:
+            raise ValueError("reward_mode 'shaped' is defined only for 2 players")
 
         self.home_placement = home_placement
         self.max_turns: int = max_turns
         self.reward_mode: Literal["sparse", "shaped"] = reward_mode
         self.default_seed: int = default_seed
         self.controller_specs: dict[str, str] | None = controller_specs
-        self.possible_agents: list[str] = list(self.AGENTS)
+        self.num_players: int = num_players
+        self.possible_agents: list[str] = list(seats)
         self.agents: list[str] = []
 
         self._executor: TurnExecutor = TurnExecutor()
@@ -57,21 +64,25 @@ class GameEnv:
     ) -> tuple[dict[str, PlayerObservation], dict[str, dict[str, Any]]]:
         """Reset the environment to turn 1 ready for player orders."""
         actual_seed = self.default_seed if seed is None else seed
-        game = generate_map(actual_seed, home_placement=self.home_placement)
+        game = generate_map(
+            actual_seed, home_placement=self.home_placement, num_players=self.num_players
+        )
         if self.controller_specs is not None:
             game.controller_specs = dict(self.controller_specs)
         game, _, _, _ = self._executor.execute_pre_turn_logic(game)
 
         self._game = game
         self._steps_taken = 0
-        self.agents = list(self.AGENTS)
+        self.agents = list(game.living_seats())
 
-        obs = {pid: build_observation(game, pid) for pid in self.AGENTS}
-        infos = {pid: self._build_info(game, pid) for pid in self.AGENTS}
+        obs = {pid: build_observation(game, pid) for pid in self.agents}
+        infos = {pid: self._build_info(game, pid) for pid in self.agents}
         return obs, infos
 
     def step(
-        self, actions: dict[str, list[Order]]
+        self,
+        actions: dict[str, list[Order]],
+        messages: dict[str, list[OutgoingMessage]] | None = None,
     ) -> tuple[
         dict[str, PlayerObservation],
         dict[str, float],
@@ -79,18 +90,29 @@ class GameEnv:
         dict[str, bool],
         dict[str, dict[str, Any]],
     ]:
-        """Advance one turn with simultaneous orders from both players."""
+        """Advance one turn with simultaneous orders (and messages) from the living seats.
+
+        The returned dicts are keyed by every seat alive at the start of the step.
+        A seat eliminated in this step gets reward -1.0 (0.0 if it shares a draw)
+        and terminated True, then leaves ``agents``.
+        """
         if self._game is None or not self.agents:
             raise RuntimeError("Cannot call step() before reset() or after episode has ended.")
 
         game = self._game
+        starting = list(self.agents)
         before_potentials = (
-            {pid: self._compute_potential(game, pid) for pid in self.AGENTS}
+            {pid: self._compute_potential(game, pid) for pid in starting}
             if self.reward_mode == "shaped"
             else None
         )
 
-        orders_dict = {pid: list(actions.get(pid, [])) for pid in self.AGENTS}
+        if messages:
+            for pid in game.living_seats():
+                if messages.get(pid):
+                    submit_messages(game, pid, messages[pid])
+
+        orders_dict = {pid: list(actions.get(pid, [])) for pid in game.living_seats()}
         game = self._executor.execute_phase_orders(game, orders_dict)
         game, _, _, _ = self._executor.execute_pre_turn_logic(game)
         if game.winner is None:
@@ -99,24 +121,19 @@ class GameEnv:
         self._game = game
         self._steps_taken += 1
 
-        if game.winner in ("p1", "p2", "draw"):
-            terminations = {"p1": True, "p2": True}
-            truncations = {"p1": False, "p2": False}
-            self.agents = []
-        elif self._steps_taken >= self.max_turns:
-            terminations = {"p1": False, "p2": False}
-            truncations = {"p1": True, "p2": True}
+        fallen = {record["seat"] for record in game.eliminations_last_turn}
+        if game.winner is not None:
+            terminations = dict.fromkeys(starting, True)
+            truncations = dict.fromkeys(starting, False)
             self.agents = []
         else:
-            terminations = {"p1": False, "p2": False}
-            truncations = {"p1": False, "p2": False}
+            truncated = self._steps_taken >= self.max_turns
+            terminations = {pid: pid in fallen for pid in starting}
+            truncations = {pid: truncated and pid not in fallen for pid in starting}
+            self.agents = [] if truncated else list(game.living_seats())
 
-        if game.winner == "p1":
-            rewards = {"p1": 1.0, "p2": -1.0}
-        elif game.winner == "p2":
-            rewards = {"p1": -1.0, "p2": 1.0}
-        elif game.winner == "draw" or self.reward_mode == "sparse":
-            rewards = {"p1": 0.0, "p2": 0.0}
+        if game.winner is not None or self.reward_mode == "sparse":
+            rewards = {pid: self._sparse_reward(game, pid, fallen) for pid in starting}
         else:
             assert before_potentials is not None
             after_potentials = {pid: self._compute_potential(game, pid) for pid in self.AGENTS}
@@ -134,9 +151,20 @@ class GameEnv:
             else:
                 rewards = {"p1": clipped_p1, "p2": -clipped_p1}
 
-        obs = {pid: build_observation(game, pid) for pid in self.AGENTS}
-        infos = {pid: self._build_info(game, pid) for pid in self.AGENTS}
+        obs = {pid: build_observation(game, pid) for pid in starting}
+        infos = {pid: self._build_info(game, pid) for pid in starting}
         return obs, rewards, terminations, truncations, infos
+
+    @staticmethod
+    def _sparse_reward(game: Game, player_id: str, fallen: set[str]) -> float:
+        """+1 for the winner, -1 for a seat eliminated this step (0 in a draw), else 0."""
+        if game.winner == player_id:
+            return 1.0
+        if player_id in game.drawn_seats:
+            return 0.0
+        if player_id in fallen:
+            return -1.0
+        return 0.0
 
     @staticmethod
     def _compute_potential(game: Game, player_id: str) -> tuple[int, int]:

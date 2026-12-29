@@ -169,26 +169,42 @@ def process_combat(game: Game) -> tuple[Game, list[CombatEvent]]:
 
 
 def _resolve_star_combat(game: Game, star: Star) -> list[CombatEvent]:
-    """Resolve the battle at one star and apply it to the star and loss counters."""
-    seats = game.seats
-    present = {seat: star.stationed_ships.get(seat, 0) for seat in seats}
-    present = {seat: ships for seat, ships in present.items() if ships > 0}
+    """Resolve the battle at one star and apply it to the star and loss counters.
 
-    holder: str | None
+    At an NPC star the seats present first fight each other (no holder), then
+    the seat left fights the NPC garrison (``_resolve_npc_combat``); this is
+    ``resolve_star_battle``'s NPC order, applied in two steps.
+    """
+    present = _present(game, star)
+    if star.owner is None and star.npc_ships > 0:
+        if not present:
+            return []
+        events = _resolve_seat_battle(game, star, None, 0, present) if len(present) > 1 else []
+        npc_event = _resolve_npc_combat(game, star)
+        if npc_event is not None:
+            events.append(npc_event)
+        return events
+
     if star.owner is not None and present.get(star.owner, 0) > 0:
-        holder = star.owner
+        holder: str | None = star.owner
         holder_ships = present[star.owner]
-    elif star.owner is None and star.npc_ships > 0:
-        holder = "npc"
-        holder_ships = star.npc_ships
     else:
         holder, holder_ships = None, 0
     attackers = {seat: ships for seat, ships in present.items() if seat != holder}
+    return _resolve_seat_battle(game, star, holder, holder_ships, attackers)
 
-    if holder == "npc" and not attackers:
-        return []
-    outcome = resolve_star_battle(holder, holder_ships, attackers, seats)
 
+def _present(game: Game, star: Star) -> dict[str, int]:
+    """Seats with ships at ``star``, in seat order."""
+    ships = {seat: star.stationed_ships.get(seat, 0) for seat in game.seats}
+    return {seat: n for seat, n in ships.items() if n > 0}
+
+
+def _resolve_seat_battle(
+    game: Game, star: Star, holder: str | None, holder_ships: int, attackers: dict[str, int]
+) -> list[CombatEvent]:
+    """Fight the pairwise battle between seats at ``star`` and apply it."""
+    outcome = resolve_star_battle(holder, holder_ships, attackers, game.seats)
     if not outcome.duels:
         # One side present: it holds the star. Nobody present: nothing changes.
         if outcome.survivor is not None:
@@ -200,53 +216,73 @@ def _resolve_star_combat(game: Game, star: Star) -> list[CombatEvent]:
     for duel in outcome.duels:
         result = duel.result
         control_before = owner
-        if duel.defender == "npc":
-            owner = duel.attacker if result.winner == "attacker" else None
-        elif result.winner == "attacker":
+        if result.winner == "attacker":
             owner = duel.attacker
         elif result.winner == "defender":
             owner = duel.defender
         else:
             owner = None
         game.ships_lost_combat[duel.attacker] += result.attacker_losses
-        if duel.defender != "npc":
-            game.ships_lost_combat[duel.defender] += result.defender_losses
-        events.append(
-            CombatEvent(
-                star_id=star.id,
-                star_name=star.name,
-                combat_type="npc" if duel.defender == "npc" else "pvp",
-                attacker=duel.attacker,
-                defender=duel.defender,
-                attacker_ships=duel.attacker_ships,
-                defender_ships=duel.defender_ships,
-                winner=result.winner,
-                attacker_survivors=result.attacker_survivors,
-                defender_survivors=result.defender_survivors,
-                attacker_losses=result.attacker_losses,
-                defender_losses=result.defender_losses,
-                control_before=control_before,
-                control_after=owner,
-                simultaneous=duel.defender != "npc" and control_before is None,
-            )
-        )
+        game.ships_lost_combat[duel.defender] += result.defender_losses
+        events.append(_event(star, duel, control_before, owner))
 
     # After a fight every seat's entry is written (0 unless it survived), as before.
-    for seat in seats:
+    for seat in game.seats:
         star.stationed_ships[seat] = 0
-    if outcome.survivor == "npc":
+    star.owner = outcome.survivor
+    if outcome.survivor is not None:
+        star.stationed_ships[outcome.survivor] = outcome.survivor_ships
+    return events
+
+
+def _resolve_npc_combat(game: Game, star: Star) -> CombatEvent | None:
+    """Resolve the duel between the one seat left at an NPC star and its garrison.
+
+    Returns None when no seat has ships there or the star has no NPC defenders.
+    """
+    present = _present(game, star)
+    if not present or star.npc_ships <= 0:
+        return None
+    outcome = resolve_star_battle("npc", star.npc_ships, present, game.seats)
+    duel = outcome.duels[-1]
+    control_before = star.owner
+
+    for seat in game.seats:
+        star.stationed_ships[seat] = 0
+    if outcome.survivor in (None, "npc"):
         star.owner = None
         star.npc_ships = outcome.survivor_ships
-    elif outcome.survivor is None:
-        star.owner = None
-        if holder == "npc":
-            star.npc_ships = 0
     else:
         star.owner = outcome.survivor
+        star.npc_ships = 0
         star.stationed_ships[outcome.survivor] = outcome.survivor_ships
-        if holder == "npc":
-            star.npc_ships = 0
-    return events
+    game.ships_lost_combat[duel.attacker] += duel.result.attacker_losses
+    return _event(star, duel, control_before, star.owner)
+
+
+def _event(
+    star: Star, duel: "Duel", control_before: str | None, control_after: str | None
+) -> CombatEvent:
+    """Build the CombatEvent of one duel."""
+    result = duel.result
+    is_npc = duel.defender == "npc"
+    return CombatEvent(
+        star_id=star.id,
+        star_name=star.name,
+        combat_type="npc" if is_npc else "pvp",
+        attacker=duel.attacker,
+        defender=duel.defender,
+        attacker_ships=duel.attacker_ships,
+        defender_ships=duel.defender_ships,
+        winner=result.winner,
+        attacker_survivors=result.attacker_survivors,
+        defender_survivors=result.defender_survivors,
+        attacker_losses=result.attacker_losses,
+        defender_losses=result.defender_losses,
+        control_before=control_before,
+        control_after=control_after,
+        simultaneous=not is_npc and control_before is None,
+    )
 
 
 # --- CONTRACT (scon-dfw): N-owner combat at one star --------------------------

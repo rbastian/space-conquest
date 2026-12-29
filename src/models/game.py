@@ -4,9 +4,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from ..utils import GameRNG
-from .seat_ids import SEAT_IDS
 from .fleet import Fleet
 from .player import Player
+from .seat_ids import SEAT_IDS
 from .star import Star
 
 if TYPE_CHECKING:

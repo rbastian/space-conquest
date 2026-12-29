@@ -230,7 +230,17 @@ def test_criterion_2_observation_to_dict():
     data = observation_to_dict(obs)
 
     json.dumps(data)
-    assert set(data) == {f.name for f in dataclasses.fields(obs)}
+    # scon-dfw: the seat/diplomacy fields are written only for 3-4 seats, so
+    # 2-player dicts (LLM prompts, trajectories) stay byte-identical.
+    seat_fields = {
+        "num_players",
+        "seats",
+        "eliminated",
+        "eliminations_last_turn",
+        "messages_received",
+        "messages_sent",
+    }
+    assert set(data) == {f.name for f in dataclasses.fields(obs)} - seat_fields
     assert (data["turn"], data["player_id"], data["home_star"], data["winner"]) == (
         5,
         "p1",

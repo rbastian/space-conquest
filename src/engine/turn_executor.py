@@ -541,8 +541,8 @@ class TurnExecutor:
         star_dict = {star.id: star for star in game.stars}
 
         for player_id, player_orders in orders.items():
-            if not player_orders:
-                continue
+            if not player_orders or player_id in game.eliminated:
+                continue  # Eliminated seats no longer give orders.
 
             errors = self._process_player_orders(game, player_id, player_orders, star_dict)
 

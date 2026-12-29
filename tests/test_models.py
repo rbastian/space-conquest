@@ -51,7 +51,7 @@ class TestStar:
             Star(
                 id="A",
                 name="Altair",
-                x=12,
+                x=14,  # 14x12 board (scon-dfw): x 0-13 is valid
                 y=5,
                 base_ru=3,
                 owner=None,
@@ -64,7 +64,7 @@ class TestStar:
                 id="A",
                 name="Altair",
                 x=5,
-                y=10,
+                y=12,  # 14x12 board (scon-dfw): y 0-11 is valid
                 base_ru=3,
                 owner=None,
                 npc_ships=3,
@@ -106,7 +106,7 @@ class TestStar:
                 x=5,
                 y=5,
                 base_ru=3,
-                owner="p3",
+                owner="p5",  # p1..p4 are seats (scon-dfw)
                 npc_ships=3,
                 stationed_ships={},
             )
@@ -137,8 +137,8 @@ class TestFleet:
         """Test fleet validation for invalid owner."""
         with pytest.raises(ValueError, match="Invalid owner"):
             Fleet(
-                id="p3-001",
-                owner="p3",
+                id="p5-001",
+                owner="p5",  # p1..p4 are seats (scon-dfw)
                 ships=5,
                 origin="A",
                 dest="B",
@@ -236,7 +236,7 @@ class TestPlayer:
         """Test player validation for invalid ID."""
         with pytest.raises(ValueError, match="Invalid player id"):
             Player(
-                id="p3",
+                id="p5",  # p1..p4 are seats (scon-dfw)
                 home_star="A",
                 visited_stars=set(),
                 fleets=[],
