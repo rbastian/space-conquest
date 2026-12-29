@@ -4,12 +4,15 @@ This module displays game state information including controlled stars,
 fleets in transit, and combat results.
 """
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from ..engine.outcome import Outcome
 from ..models.game import Game
 from ..models.player import Player
 from ..models.star import Star
 from ..utils.naming import player_display_names
+from .renderer import SEAT_MARKS, board_dimensions
 
 if TYPE_CHECKING:
     from ..engine.combat import CombatEvent, RebellionEvent
@@ -64,9 +67,17 @@ class DisplayManager:
         """
         return player_display_names(game.controller_specs, game.seed)[player_id]
 
+    def seat_names(self, game: Game) -> dict[str, str]:
+        """Display name of every seat."""
+        return player_display_names(game.controller_specs, game.seed)
+
+    def _seat_list(self, game: Game, seats) -> str:
+        """Names of ``seats`` joined with commas."""
+        return ", ".join(self._get_display_name(seat, game) for seat in seats) or "nobody"
+
     def format_matchup(self, game: Game) -> str:
-        """Return both seats by name, e.g. "Admiral Hydrogen Vex (P1) vs Commander (P2)"."""
-        return f"{self._get_display_name('p1', game)} vs {self._get_display_name('p2', game)}"
+        """Return every seat by name, e.g. "Admiral Hydrogen Vex (P1) vs Commander (P2)"."""
+        return " vs ".join(self._get_display_name(seat, game) for seat in game.seats)
 
     def show_turn_summary(
         self,
@@ -419,13 +430,14 @@ class DisplayManager:
 
         if game.winner == "draw":
             print("The game ended in a DRAW!")
-            print("Both players captured each other's home stars simultaneously.")
-        elif game.winner in ("p1", "p2"):
+            print(f"Shared by: {self._seat_list(game, game.drawn_seats)}.")
+        elif game.winner in game.seats:
             winner_name = self._get_display_name(game.winner, game)
-            loser = "p2" if game.winner == "p1" else "p1"
-            loser_name = self._get_display_name(loser, game)
             print(f"{winner_name} WINS!")
-            print(f"Victory achieved by capturing {loser_name}'s home star!")
+            losers = [seat for seat in game.seats if seat != game.winner]
+            print(
+                f"Victory achieved by capturing the home stars of {self._seat_list(game, losers)}!"
+            )
         else:
             print("Game ended with unknown result.")
 
@@ -487,6 +499,15 @@ class DisplayManager:
         print(f"Seed: {game.seed}")
         print()
 
+    def show_outcome(self, game: Game, outcome: "Outcome") -> None:
+        """Print every seat's result and the final statistics."""
+        names = self.seat_names(game)
+        print("\n--- RESULTS ---")
+        for seat in game.seats:
+            print(f"  {names[seat]}: {outcome.results[seat]}")
+        print()
+        print(self.format_statistics(game))
+
     def show_duration(self, turns: int) -> None:
         """Print the length of a finished game."""
         print(f"\nGame Duration: {turns} turns")
@@ -499,33 +520,23 @@ class DisplayManager:
         """
         if game.winner == "draw":
             print("MUTUAL CONQUEST ACHIEVED!")
-            p1_name = self._get_display_name("p1", game)
-            p2_name = self._get_display_name("p2", game)
             print(
-                f"{p1_name} and {p2_name} captured their opponent's home star in a simultaneous strike."
+                f"{self._seat_list(game, game.drawn_seats)} fell together in a simultaneous strike."
             )
             print("History will remember this as a legendary stalemate.\n")
-        elif game.winner in ("p1", "p2"):
+        elif game.winner in game.seats:
             winner_name = self._get_display_name(game.winner, game)
-            loser = "p2" if game.winner == "p1" else "p1"
-            loser_name = self._get_display_name(loser, game)
-
-            # Find the captured home star
-            loser_home = game.players[loser].home_star
-            captured_star = None
-            for star in game.stars:
-                if star.id == loser_home:
-                    captured_star = star
-                    break
-
+            losers = [seat for seat in game.seats if seat != game.winner]
             print(
-                f"{winner_name} ({game.winner}) achieves DECISIVE VICTORY over {loser_name} ({loser})!"
+                f"{winner_name} ({game.winner}) achieves DECISIVE VICTORY over "
+                f"{self._seat_list(game, losers)}!"
             )
-            if captured_star:
-                print(f"The assault on {captured_star.name} ({loser_home}) succeeded—")
-                print("the enemy empire has fallen.\n")
-            else:
-                print("The enemy empire has fallen!\n")
+            for loser in losers:
+                loser_home = game.players[loser].home_star
+                captured = next((s for s in game.stars if s.id == loser_home), None)
+                if captured:
+                    print(f"The assault on {captured.name} ({loser_home}) succeeded.")
+            print("The enemy empires have fallen.\n")
         else:
             print("Game ended with unknown result.\n")
 
@@ -555,9 +566,7 @@ class DisplayManager:
         lines = ["--- THE CLIMACTIC FINAL TURN ---", ""]
 
         # Identify home stars
-        p1_home = game.players["p1"].home_star
-        p2_home = game.players["p2"].home_star
-        home_stars = {p1_home, p2_home}
+        home_stars = {game.players[seat].home_star for seat in game.seats}
 
         # Separate home star battles from other combats
         home_battles = [e for e in combat_events if e.star_id in home_stars]
@@ -592,7 +601,9 @@ class DisplayManager:
                         else self._get_display_name(event.attacker, game)
                     )
                     attacker_id_label = (
-                        "(p1+p2)" if event.attacker == "combined" else f"({event.attacker})"
+                        "(" + "+".join(game.seats) + ")"
+                        if event.attacker == "combined"
+                        else f"({event.attacker})"
                     )
                     lines.append(
                         f"  {REPORT_EMOJIS['combat']} {event.star_id} ({event.star_name}): "
@@ -678,10 +689,11 @@ class DisplayManager:
                 lines.append("  MUTUAL DESTRUCTION - Both forces eliminated!")
 
             # Check if this resulted in game over
-            p1_home = game.players["p1"].home_star
-
             # Determine if this battle captured a home star
-            home_owner = "p1" if event.star_id == p1_home else "p2"
+            home_owner = next(
+                (seat for seat in game.seats if game.players[seat].home_star == event.star_id),
+                event.defender,
+            )
             captured = (event.winner == "attacker" and event.attacker != home_owner) or (
                 event.winner == "defender" and event.defender != home_owner
             )
@@ -726,28 +738,23 @@ class DisplayManager:
             game: Final game state
         """
         lines = []
-        p1_stars = [s for s in game.stars if s.owner == "p1"]
-        p2_stars = [s for s in game.stars if s.owner == "p2"]
+        produced = {
+            seat: sum(
+                4 if s.id == game.players[seat].home_star else s.base_ru
+                for s in game.stars
+                if s.owner == seat
+            )
+            for seat in game.seats
+        }
 
-        p1_production = sum(
-            4 if s.id == game.players["p1"].home_star else s.base_ru for s in p1_stars
-        )
-        p2_production = sum(
-            4 if s.id == game.players["p2"].home_star else s.base_ru for s in p2_stars
-        )
-
-        if p1_production > 0 or p2_production > 0:
+        if any(produced.values()):
             lines.append("Final Turn Production:")
-            if p1_production > 0:
-                p1_name = self._get_display_name("p1", game)
-                lines.append(
-                    f"  {REPORT_EMOJIS['production']} {p1_name}: {p1_production} ships produced"
-                )
-            if p2_production > 0:
-                p2_name = self._get_display_name("p2", game)
-                lines.append(
-                    f"  {REPORT_EMOJIS['production']} {p2_name}: {p2_production} ships produced"
-                )
+            for seat in game.seats:
+                if produced[seat] > 0:
+                    name = self._get_display_name(seat, game)
+                    lines.append(
+                        f"  {REPORT_EMOJIS['production']} {name}: {produced[seat]} ships produced"
+                    )
             lines.append("")
         return lines
 
@@ -761,14 +768,13 @@ class DisplayManager:
         """
         lines = ["--- FINAL MAP STATE ---", "(All territories revealed)", ""]
 
-        # Create a grid to show all stars without fog-of-war
-        grid = [[".."] * 12 for _ in range(10)]
+        width, height = board_dimensions(game.stars)
+        grid = [[".."] * width for _ in range(height)]
+        marks = dict(zip(game.seats, SEAT_MARKS, strict=False))
 
         for star in game.stars:
-            if star.owner == "p1":
-                cell = f"@{star.id}"
-            elif star.owner == "p2":
-                cell = f"#{star.id}"
+            if star.owner in marks:
+                cell = f"{marks[star.owner]}{star.id}"
             else:
                 cell = f"{star.base_ru}{star.id}"
             grid[star.y][star.x] = cell
@@ -776,20 +782,19 @@ class DisplayManager:
         lines.extend(" ".join(row) for row in grid)
 
         # Legend
-        p1_name = self._get_display_name("p1", game)
-        p2_name = self._get_display_name("p2", game)
         lines.append("\nLegend:")
-        lines.append(f"  @X = {p1_name} controlled star")
-        lines.append(f"  #X = {p2_name} controlled star")
+        for seat in game.seats:
+            name = self._get_display_name(seat, game)
+            lines.append(f"  {marks[seat]}X = {name} controlled star")
         lines.append("  NX = NPC/unowned star (N = RU value)")
         lines.append("  .. = empty space")
 
         # Star control summary
-        p1_stars = [s for s in game.stars if s.owner == "p1"]
-        p2_stars = [s for s in game.stars if s.owner == "p2"]
-
-        lines.append(f"\n{p1_name} controls: {', '.join(s.id for s in p1_stars) or 'none'}")
-        lines.append(f"{p2_name} controls: {', '.join(s.id for s in p2_stars) or 'none'}")
+        lines.append("")
+        for seat in game.seats:
+            name = self._get_display_name(seat, game)
+            owned = ", ".join(s.id for s in game.stars if s.owner == seat) or "none"
+            lines.append(f"{name} controls: {owned}")
         return "\n".join(lines)
 
     def format_statistics(self, game: Game) -> str:
@@ -804,7 +809,7 @@ class DisplayManager:
 
         # Calculate statistics for each player
         stats = {}
-        for pid in ["p1", "p2"]:
+        for pid in game.seats:
             controlled_stars = [s for s in game.stars if s.owner == pid]
             stationed_ships = sum(s.stationed_ships.get(pid, 0) for s in game.stars)
             in_transit_ships = sum(f.ships for f in game.fleets if f.owner == pid)
@@ -829,55 +834,38 @@ class DisplayManager:
             }
 
         # Print table
-        p1_name = self._get_display_name("p1", game)
-        p2_name = self._get_display_name("p2", game)
-        p1_display, p2_display = p1_name, p2_name
+        names = [self._get_display_name(seat, game) for seat in game.seats]
+        col_width = max(*(len(n) for n in names), 10) + 2
 
-        col_width = max(len(p1_display), len(p2_display), 10) + 2
-        lines.append(f"{'Metric':<25} {p1_display:>{col_width}} {p2_display:>{col_width}}")
-        lines.append("-" * (27 + 2 * col_width))
-        lines.append(
-            f"{'Stars Controlled':<25} {stats['p1']['stars']:>{col_width}} {stats['p2']['stars']:>{col_width}}"
-        )
-        lines.append(
-            f"{'Economic Output (RU/turn)':<25} {stats['p1']['production']:>{col_width}} {stats['p2']['production']:>{col_width}}"
-        )
-        lines.append(
-            f"{'Stationed Ships':<25} {stats['p1']['stationed']:>{col_width}} {stats['p2']['stationed']:>{col_width}}"
-        )
-        lines.append(
-            f"{'Ships in Transit':<25} {stats['p1']['in_transit']:>{col_width}} {stats['p2']['in_transit']:>{col_width}}"
-        )
-        lines.append(
-            f"{'Total Fleet Strength':<25} {stats['p1']['total_fleet']:>{col_width}} {stats['p2']['total_fleet']:>{col_width}}"
-        )
+        def row(label: str, values: Sequence[object]) -> str:
+            return f"{label:<25} " + " ".join(f"{v:>{col_width}}" for v in values)
 
-        # Add statistics section
-        p1_produced = game.ships_produced.get("p1", 0)
-        p2_produced = game.ships_produced.get("p2", 0)
-        p1_combat_losses = game.ships_lost_combat.get("p1", 0)
-        p2_combat_losses = game.ships_lost_combat.get("p2", 0)
-        p1_hyperspace_losses = game.ships_lost_hyperspace.get("p1", 0)
-        p2_hyperspace_losses = game.ships_lost_hyperspace.get("p2", 0)
-        p1_rebellion_losses = game.ships_lost_rebellion.get("p1", 0)
-        p2_rebellion_losses = game.ships_lost_rebellion.get("p2", 0)
-        p1_total_losses = p1_combat_losses + p1_hyperspace_losses + p1_rebellion_losses
-        p2_total_losses = p2_combat_losses + p2_hyperspace_losses + p2_rebellion_losses
+        lines.append(row("Metric", names))
+        lines.append("-" * (25 + (col_width + 1) * len(names)))
+        for label, key in (
+            ("Stars Controlled", "stars"),
+            ("Economic Output (RU/turn)", "production"),
+            ("Stationed Ships", "stationed"),
+            ("Ships in Transit", "in_transit"),
+            ("Total Fleet Strength", "total_fleet"),
+        ):
+            lines.append(row(label, [stats[seat][key] for seat in game.seats]))
 
+        def counts(table: dict[str, int]) -> list[int]:
+            return [table.get(seat, 0) for seat in game.seats]
+
+        combat = counts(game.ships_lost_combat)
+        hyperspace = counts(game.ships_lost_hyperspace)
+        rebellion = counts(game.ships_lost_rebellion)
+        lines.append(row("Ships Produced", counts(game.ships_produced)))
+        lines.append(row("Ships Lost (Combat)", combat))
+        lines.append(row("Ships Lost (Hyperspace)", hyperspace))
+        lines.append(row("Ships Lost (Rebellions)", rebellion))
         lines.append(
-            f"{'Ships Produced':<25} {p1_produced:>{col_width}} {p2_produced:>{col_width}}"
-        )
-        lines.append(
-            f"{'Ships Lost (Combat)':<25} {p1_combat_losses:>{col_width}} {p2_combat_losses:>{col_width}}"
-        )
-        lines.append(
-            f"{'Ships Lost (Hyperspace)':<25} {p1_hyperspace_losses:>{col_width}} {p2_hyperspace_losses:>{col_width}}"
-        )
-        lines.append(
-            f"{'Ships Lost (Rebellions)':<25} {p1_rebellion_losses:>{col_width}} {p2_rebellion_losses:>{col_width}}"
-        )
-        lines.append(
-            f"{'Total Ships Lost':<25} {p1_total_losses:>{col_width}} {p2_total_losses:>{col_width}}"
+            row(
+                "Total Ships Lost",
+                [a + b + c for a, b, c in zip(combat, hyperspace, rebellion, strict=True)],
+            )
         )
         return "\n".join(lines)
 
@@ -894,42 +882,26 @@ class DisplayManager:
         """
         print("--- TOOL USAGE STATISTICS ---\n")
 
-        # Get player display names
-        p1_name = self._get_display_name("p1", game)
-        p2_name = self._get_display_name("p2", game)
-        p1_display, p2_display = p1_name, p2_name
-
-        # Get tool usage data (default to empty dict if player not in stats)
-        p1_tools = tool_usage_stats.get("p1", {})
-        p2_tools = tool_usage_stats.get("p2", {})
-
-        # Collect all unique tool names and sort alphabetically
-        all_tool_names = sorted(set(list(p1_tools.keys()) + list(p2_tools.keys())))
+        names = [self._get_display_name(seat, game) for seat in game.seats]
+        tools = {seat: tool_usage_stats.get(seat, {}) for seat in game.seats}
+        all_tool_names = sorted({name for used in tools.values() for name in used})
 
         if not all_tool_names:
             print("No tool usage data available.\n")
             return
 
-        # Calculate column width
-        col_width = max(len(p1_display), len(p2_display), 10) + 2
+        col_width = max(*(len(n) for n in names), 10) + 2
+        rule = "-" * (25 + (col_width + 1) * len(names))
 
-        # Print table header
-        print(f"{'Tool':<25} {p1_display:>{col_width}} {p2_display:>{col_width}}")
-        print("-" * (27 + 2 * col_width))
+        def row(label: str, values: Sequence[object]) -> str:
+            return f"{label:<25} " + " ".join(f"{v:>{col_width}}" for v in values)
 
-        # Print tool usage rows
-        p1_total = 0
-        p2_total = 0
+        print(row("Tool", names))
+        print(rule)
         for tool_name in all_tool_names:
-            p1_count = p1_tools.get(tool_name, 0)
-            p2_count = p2_tools.get(tool_name, 0)
-            p1_total += p1_count
-            p2_total += p2_count
-            print(f"{tool_name:<25} {p1_count:>{col_width}} {p2_count:>{col_width}}")
-
-        # Print separator and total row
-        print("-" * (27 + 2 * col_width))
-        print(f"{'Total Tool Calls':<25} {p1_total:>{col_width}} {p2_total:>{col_width}}")
+            print(row(tool_name, [tools[seat].get(tool_name, 0) for seat in game.seats]))
+        print(rule)
+        print(row("Total Tool Calls", [sum(tools[seat].values()) for seat in game.seats]))
         print()
 
     def show_star_details(self, star: Star, player: Player) -> None:
@@ -1018,7 +990,14 @@ class DisplayManager:
         # The attacker is whoever didn't own the star before combat
         # If control_before is None and simultaneous=False, then arriving fleet is attacker
         is_npc_defender = event.defender == "npc"
-        opponent_id = "p1" if observing_player == "p2" else "p2"
+        if event.attacker == observing_player and event.defender in game.seats:
+            opponent_id = event.defender
+        elif event.defender == observing_player and event.attacker in game.seats:
+            opponent_id = event.attacker
+        elif event.attacker in game.seats and event.attacker != observing_player:
+            opponent_id = event.attacker
+        else:
+            opponent_id = next((x for x in game.seats if x != observing_player), "p2")
         opponent_name = self._get_display_name(opponent_id, game)
         me = self._get_display_name(observing_player, game)
 
@@ -1320,7 +1299,16 @@ class DisplayManager:
         """
         print("\n=== TURN COMPARISON ===\n")
 
-        # Calculate metrics for both players
+        if game.num_players > 2:
+            for seat in game.seats:
+                m = self._calculate_player_metrics(game, seat)
+                print(
+                    f"{self._get_display_name(seat, game):<28} stars {m['stars']:>2} | "
+                    f"production {m['production']:>3} RU | ships {m['ships']:>4}"
+                )
+            print()
+            return
+
         p1_metrics = self._calculate_player_metrics(game, "p1")
         p2_metrics = self._calculate_player_metrics(game, "p2")
 
