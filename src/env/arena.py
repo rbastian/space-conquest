@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from ..engine.outcome import Outcome, game_outcome
 from ..models.game import HomePlacement
 from ..players.llm_v1_common import FatalProviderError
 from ..players.registry import create_controller, is_human_spec
 from ..utils.naming import player_display_names
-from .controller import Controller
+from .controller import Controller, collect_outgoing_messages
 from .game_env import GameEnv
 from .trajectory import TrajectoryLogger, final_stats, turn_meta
 
@@ -65,6 +66,18 @@ class ArenaReport:
     usage_a: dict[str, int | float]
     usage_b: dict[str, int | float]
     games: list[MatchResult]
+
+
+@dataclass(frozen=True)
+class MultiMatchResult:
+    """Outcome and metrics of one 2-4 seat game from ``run_match``."""
+
+    seed: int
+    specs: dict[str, str]
+    outcome: Outcome
+    turns: int
+    order_errors: dict[str, int]
+    usage: dict[str, dict[str, int | float]]
 
 
 def _call_reset(controller: Controller, player_id: str, seed: int) -> None:
@@ -228,6 +241,115 @@ def _run_single_match(
         usage_a=usage_by_slot[a_slot],
         usage_b=usage_by_slot[b_slot],
     )
+
+
+def run_match(
+    specs: dict[str, str],
+    seed: int,
+    max_turns: int = 150,
+    home_placement: HomePlacement = "corners",
+    trajectory_dir: Path | None = None,
+) -> MultiMatchResult:
+    """Run one headless game with 2-4 seats keyed "p1".."pN" in ``specs``."""
+    if any(is_human_spec(spec) for spec in specs.values()):
+        raise ValueError("Headless arena does not support interactive 'human' controller specs.")
+    if max_turns < 1:
+        raise ValueError(f"max_turns must be >= 1, got {max_turns}")
+    seats = list(specs)
+    if seats != [f"p{i}" for i in range(1, len(seats) + 1)] or not 2 <= len(seats) <= 4:
+        raise ValueError(f"specs must be keyed p1..pN with 2-4 seats, got {seats}")
+
+    env = GameEnv(
+        max_turns=max_turns,
+        reward_mode="sparse",
+        home_placement=home_placement,
+        controller_specs=dict(specs),
+        num_players=len(seats),
+    )
+    controllers: dict[str, Controller] = {}
+    order_errors = dict.fromkeys(seats, 0)
+    usage: dict[str, dict[str, int | float]] = {}
+    try:
+        for seat in seats:
+            controllers[seat] = create_controller(specs[seat], seed=seed)
+        for seat in seats:
+            _call_reset(controllers[seat], seat, seed)
+        obs, _ = env.reset(seed=seed)
+
+        logger = None
+        game_id = uuid4().hex
+        if trajectory_dir is not None:
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            label = "_vs_".join(re.sub(r"[^a-zA-Z0-9_-]", "_", specs[s]) for s in seats)
+            logger = TrajectoryLogger(
+                trajectory_dir / f"{timestamp}_seed{seed}_{label}_{game_id[:12]}.jsonl"
+            )
+
+        with logger or nullcontext() as log:
+            if log:
+                log.log_match_start(
+                    game_id,
+                    seed,
+                    home_placement,
+                    max_turns,
+                    env.reward_mode,
+                    specs,
+                    player_display_names(specs, seed),
+                )
+            while env.agents:
+                acting = list(env.agents)
+                if log:
+                    log.log_ground_truth(game_id, env.game)
+                orders = {}
+                outgoing = {}
+                for pid in acting:
+                    orders[pid] = controllers[pid].get_orders(obs[pid])
+                    outgoing[pid] = collect_outgoing_messages(controllers[pid])
+                logged_before = len(env.game.message_log)
+                next_obs, rewards, terminations, truncations, infos = env.step(
+                    orders, messages=outgoing
+                )
+                if log:
+                    log.log_messages(game_id, env.game.message_log[logged_before:])
+                for pid in acting:
+                    errors = infos[pid].get("order_errors", [])
+                    order_errors[pid] += len(errors)
+                    if log:
+                        log.log_step(
+                            game_id,
+                            obs[pid].turn,
+                            pid,
+                            specs[pid],
+                            obs[pid],
+                            orders[pid],
+                            errors,
+                            rewards[pid],
+                            terminations[pid],
+                            truncations[pid],
+                            turn_meta(controllers[pid]),
+                        )
+                obs = next_obs
+            outcome = game_outcome(env.game, max_turns)
+            turns = env.game.duration(max_turns)
+            if log:
+                log.log_match_end(
+                    game_id,
+                    outcome.winner,
+                    turns,
+                    outcome.truncated,
+                    final_stats(env.game),
+                    outcome,
+                )
+        for seat in seats:
+            usage[seat] = _read_usage(controllers[seat])
+    finally:
+        for controller in controllers.values():
+            try:
+                _call_close(controller)
+            except Exception:
+                pass
+
+    return MultiMatchResult(seed, dict(specs), outcome, turns, order_errors, usage)
 
 
 def run_arena(

@@ -5,6 +5,7 @@ from human players via command-line interface.
 """
 
 from ..engine.combat import CombatEvent, RebellionEvent
+from ..engine.diplomacy import OutgoingMessage, messages_delivered
 from ..engine.movement import HyperspaceLoss
 from ..models.game import Game
 from ..models.order import Order
@@ -30,6 +31,19 @@ class HumanPlayer:
         self.renderer = MapRenderer()
         self.display = DisplayManager()
         self.parser = CommandParser()
+        self._outgoing: list[OutgoingMessage] = []
+
+    def pop_outgoing_messages(self) -> list[OutgoingMessage]:
+        """Return the messages queued this turn and clear them."""
+        outgoing, self._outgoing = self._outgoing, []
+        return outgoing
+
+    def show_received_messages(self, game: Game) -> None:
+        """Print the messages other seats sent to this seat last turn."""
+        for message in messages_delivered(game, self.player_id):
+            names = self.display.seat_names(game)
+            kind = "to all" if message.broadcast else "to you"
+            print(f'📨 {names[message.sender]} ({message.sender}) {kind}: "{message.text}"')
 
     def _format_error_message(self, error_type: ErrorType, message: str) -> str:
         """Format error message with emoji and optional help.
@@ -46,7 +60,7 @@ class HumanPlayer:
 
         # Only Unknown Command errors show help hint
         if error_type == ErrorType.UNKNOWN_COMMAND:
-            formatted += "\n\nAvailable commands: move, done, list, clear, help, status, quit"
+            formatted += "\n\nAvailable commands: move, msg, done, list, clear, help, status, quit"
             formatted += "\nExample: move 5 ships from A to B"
 
         return formatted
@@ -158,6 +172,8 @@ class HumanPlayer:
             player, game, combat_events, hyperspace_losses, rebellion_events
         )
 
+        self.show_received_messages(game)
+
         # Show map
         print("Map:")
         map_str = self.renderer.render_with_coords(player, game.stars)
@@ -191,6 +207,7 @@ class HumanPlayer:
         """
         orders = []
         commitment_tracker = {}  # Track ships committed per star
+        self._outgoing = []
 
         while True:
             try:
@@ -249,6 +266,18 @@ class HumanPlayer:
 
                 # Try to parse as order
                 try:
+                    message = self.parser.parse_message(command)
+                    if message is not None:
+                        if message.to != "all" and message.to not in game.seats:
+                            print(
+                                self._format_error_message(
+                                    ErrorType.VALIDATION_ERROR, f"No seat {message.to} in this game"
+                                )
+                            )
+                            continue
+                        self._outgoing.append(message)
+                        print(f"✓ Message queued for {message.to}: {message.text}")
+                        continue
                     order = self.parser.parse(command)
 
                     if order is None:
@@ -403,6 +432,7 @@ class HumanPlayer:
         print("  done                                 - Submit all queued orders and end turn")
         print("  list                                 - Show all queued orders")
         print("  clear                                - Remove all queued orders")
+        print("  msg <seat|all> <text>                - Send a message (delivered next turn)")
         print("  help                                 - Show this help message")
         print()
         print("Other commands:")

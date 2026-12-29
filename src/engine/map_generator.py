@@ -1,5 +1,6 @@
 """Star map generation logic with balanced quadrant distribution."""
 
+from itertools import permutations
 from typing import TypedDict
 
 from ..models import Game, Player, Star
@@ -8,11 +9,13 @@ from ..models.star import Quadrant
 from ..utils import (
     GRID_X,
     GRID_Y,
+    HOME_DISTANCE_RANGE,
     HOME_RU,
     GameRNG,
 )
 from ..utils.constants import RANDOM_HOME_MIN_DISTANCE
 from ..utils.distance import chebyshev_distance
+from .seats import board_size, seat_ids
 
 
 class QuadrantConfig(TypedDict):
@@ -44,6 +47,18 @@ STAR_ID_TO_NAME = {
     "P": "Polaris",
     "R": "Rigel",
     "S": "Sirius",
+}
+
+# Extra names for the 26-star board of 3-4 player games (ids Q and T..Z).
+EXTRA_STAR_NAMES = {
+    "Q": "Quasar Prime",
+    "T": "Thuban",
+    "U": "Unukalhai",
+    "V": "Vega",
+    "W": "Wezen",
+    "X": "Xamidimura",
+    "Y": "Yed Prior",
+    "Z": "Zubenelgenubi",
 }
 
 # Quadrant definitions for balanced star distribution
@@ -96,13 +111,20 @@ def _get_quadrant_from_coords(x: int, y: int) -> Quadrant:
         return Quadrant.SOUTHEAST
 
 
-def generate_map(seed: int, home_placement: HomePlacement = "corners") -> Game:
+def generate_map(
+    seed: int, home_placement: HomePlacement = "corners", num_players: int = 2
+) -> Game:
     """Generate a balanced game map with quadrant-based star distribution.
 
     Args:
         seed: RNG seed for deterministic map generation
         home_placement: Opposite corner regions or random cells at least 6 parsecs apart.
+        num_players: 2 gives the classic 12x10 board (unchanged); 3-4 give the
+            14x12 board with 26 stars and one home per distinct corner.
     """
+    seat_ids(num_players)  # validates 2..4
+    if num_players >= 3:
+        return _generate_multiseat_map(seed, home_placement, num_players)
     rng = GameRNG(seed)
     occupied_cells: set[tuple[int, int]] = set()
 
@@ -238,11 +260,146 @@ def generate_map(seed: int, home_placement: HomePlacement = "corners") -> Game:
     return game
 
 
+def _generate_multiseat_map(seed: int, home_placement: HomePlacement, num_players: int) -> Game:
+    """Generate the 14x12, 26-star map of a 3-4 player game.
+
+    Each seat gets a distinct corner (3 players use 3 of the 4). With "corners"
+    each home lies within HOME_DISTANCE_RANGE of its corner; with "random" the
+    homes are random cells pairwise at least RANDOM_HOME_MIN_DISTANCE apart and
+    each seat's corner is the nearest one in the closest distinct assignment.
+    NPC stars follow the 2-player rules (RU 1-3, defenders = RU), spread over
+    the four 7x6 quadrants.
+    """
+    width, height, star_count = board_size(num_players)
+    seats = seat_ids(num_players)
+    rng = GameRNG(seed)
+    corners_all = [(0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)]
+    occupied: set[tuple[int, int]] = set()
+    homes: dict[str, tuple[int, int]] = {}
+
+    if home_placement == "corners":
+        corners = corners_all.copy()
+        rng.shuffle(corners)
+        corner_assignments = dict(zip(seats, corners[:num_players], strict=False))
+        for seat in seats:
+            cell = _place_home_star_in_corner(
+                rng, corner_assignments[seat], HOME_DISTANCE_RANGE[1], occupied, width, height
+            )
+            homes[seat] = cell
+            occupied.add(cell)
+    elif home_placement == "random":
+        cells = [(x, y) for x in range(width) for y in range(height)]
+        chosen: list[tuple[int, int]] = []
+        while len(chosen) < num_players:
+            valid = [
+                c
+                for c in cells
+                if all(chebyshev_distance(*c, *o) >= RANDOM_HOME_MIN_DISTANCE for o in chosen)
+            ]
+            if not valid:
+                chosen = []  # dead end: draw again
+                continue
+            chosen.append(rng.choice(valid))
+        homes = dict(zip(seats, chosen, strict=True))
+        occupied.update(chosen)
+        best = min(
+            permutations(corners_all, num_players),
+            key=lambda perm: sum(
+                chebyshev_distance(*homes[seat], *corner)
+                for seat, corner in zip(seats, perm, strict=True)
+            ),
+        )
+        corner_assignments = dict(zip(seats, best, strict=True))
+    else:
+        raise ValueError(f"Invalid home_placement: {home_placement!r}")
+
+    half_x, half_y = width // 2, height // 2
+    quadrants = [
+        ("Northwest", (0, half_x - 1), (0, half_y - 1)),
+        ("Northeast", (half_x, width - 1), (0, half_y - 1)),
+        ("Southwest", (0, half_x - 1), (half_y, height - 1)),
+        ("Southeast", (half_x, width - 1), (half_y, height - 1)),
+    ]
+    npc_total = star_count - num_players
+    npc_stars: list[tuple[tuple[int, int], int, str]] = []
+    for index, (quad_name, x_range, y_range) in enumerate(quadrants):
+        count = npc_total // 4 + (1 if index < npc_total % 4 else 0)
+        ru_values = ([1, 2, 2, 3] * 2)[:count]
+        rng.shuffle(ru_values)
+        for ru_value in ru_values:
+            cell = _find_random_cell_in_quadrant(rng, x_range, y_range, occupied)
+            occupied.add(cell)
+            npc_stars.append((cell, ru_value, quad_name))
+
+    names = {**STAR_ID_TO_NAME, **EXTRA_STAR_NAMES}
+    star_ids = [chr(ord("A") + i) for i in range(star_count)]
+    rng.shuffle(star_ids)
+    zero = dict.fromkeys(seats, 0)
+
+    def quadrant(cell: tuple[int, int]) -> Quadrant:
+        east, south = cell[0] >= half_x, cell[1] >= half_y
+        return [
+            [Quadrant.NORTHWEST, Quadrant.SOUTHWEST],
+            [Quadrant.NORTHEAST, Quadrant.SOUTHEAST],
+        ][east][south]
+
+    stars: list[Star] = []
+    players: dict[str, Player] = {}
+    for i, seat in enumerate(seats):
+        sid = star_ids[i]
+        x, y = homes[seat]
+        stars.append(
+            Star(
+                id=sid,
+                name=names[sid],
+                x=x,
+                y=y,
+                quadrant=quadrant((x, y)),
+                base_ru=HOME_RU,
+                owner=seat,
+                npc_ships=0,
+                stationed_ships={**zero, seat: HOME_RU},
+            )
+        )
+        players[seat] = Player(id=seat, home_star=sid, visited_stars={sid}, fleets=[])
+    for i, (cell, ru_value, quad_name) in enumerate(npc_stars):
+        sid = star_ids[num_players + i]
+        stars.append(
+            Star(
+                id=sid,
+                name=names[sid],
+                x=cell[0],
+                y=cell[1],
+                quadrant=Quadrant[quad_name.upper()],
+                base_ru=ru_value,
+                owner=None,
+                npc_ships=ru_value,
+                stationed_ships=dict(zero),
+            )
+        )
+
+    return Game(
+        seed=seed,
+        turn=0,
+        stars=stars,
+        fleets=[],
+        players=players,
+        rng=rng,
+        winner=None,
+        turn_history=[],
+        corner_assignments=corner_assignments,
+        home_placement=home_placement,
+        num_players=num_players,
+    )
+
+
 def _place_home_star_in_corner(
     rng: GameRNG,
     corner: tuple[int, int],
     max_dist: int,
     occupied_cells: set[tuple[int, int]],
+    width: int = GRID_X,
+    height: int = GRID_Y,
 ) -> tuple[int, int]:
     """Place a home star within max_dist of corner.
 
@@ -262,8 +419,8 @@ def _place_home_star_in_corner(
 
     # Generate all valid cells within max_dist
     valid_cells = []
-    for x in range(GRID_X):
-        for y in range(GRID_Y):
+    for x in range(width):
+        for y in range(height):
             chebyshev_dist = max(abs(x - corner_x), abs(y - corner_y))
             if chebyshev_dist <= max_dist and (x, y) not in occupied_cells:
                 valid_cells.append((x, y))

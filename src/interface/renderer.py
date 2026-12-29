@@ -7,6 +7,14 @@ with their RU values based on the player's fog-of-war knowledge.
 from ..models.player import Player
 from ..models.star import Star
 
+# Map marker of each seat's stars in the unfogged final map, in seat order.
+SEAT_MARKS = ("@", "#", "$", "%")
+
+
+def board_dimensions(stars: list[Star]) -> tuple[int, int]:
+    """(width, height) of the board: 12x10 for the 18-star 2-seat map, else 14x12."""
+    return (12, 10) if len(stars) <= 18 else (14, 12)
+
 
 class MapRenderer:
     """Renders 12x10 ASCII map with fog-of-war."""
@@ -35,7 +43,8 @@ class MapRenderer:
             Multi-line ASCII art string representing the map
         """
         # Create a 12x10 grid initialized with empty spaces
-        grid = [[".."] * 12 for _ in range(10)]
+        width, height = board_dimensions(stars)
+        grid = [[".."] * width for _ in range(height)]
 
         # Fill in stars
         for star in stars:
@@ -95,7 +104,7 @@ class MapRenderer:
         map_str = self.render(player, stars)
 
         # Add column numbers at top
-        header = "   " + " ".join(f"{i:2d}" for i in range(12))
+        header = "   " + " ".join(f"{i:2d}" for i in range(board_dimensions(stars)[0]))
 
         # Add row numbers
         lines = map_str.split("\n")

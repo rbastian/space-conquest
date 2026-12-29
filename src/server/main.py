@@ -23,7 +23,7 @@ from .schemas.responses import (
     SeatInfo,
     SubmitOrdersResponse,
 )
-from .session import SEAT_IDS, GameSessionManager
+from .session import GameSessionManager
 
 # Configure logging
 logging.basicConfig(
@@ -134,7 +134,7 @@ async def create_game(
                 token=session.seats[seat_id].token,
                 join_url=f"{base_url}/?game={session.id}&token={session.seats[seat_id].token}",
             )
-            for seat_id in SEAT_IDS
+            for seat_id in session.seats
         }
 
         return CreateGameResponse(
@@ -212,11 +212,12 @@ async def submit_orders(game_id: str, request: SubmitOrdersRequest):
 
         try:
             # Ask controller seats once every human seat has submitted
+            awaited = session.awaited_seats()
             human_seats_done = all(
-                s.pending_orders is not None for s in session.seats.values() if s.controller is None
+                s.pending_orders is not None for s in awaited if s.controller is None
             )
             if human_seats_done:
-                for other in session.seats.values():
+                for other in awaited:
                     if other.controller is not None and other.pending_orders is None:
                         try:
                             other.pending_orders = await asyncio.to_thread(
@@ -226,11 +227,11 @@ async def submit_orders(game_id: str, request: SubmitOrdersRequest):
                             seat.pending_orders = None
                             raise
 
-            all_submitted = all(s.pending_orders is not None for s in session.seats.values())
+            all_submitted = all(s.pending_orders is not None for s in awaited)
 
             if not all_submitted:
-                other_id = session.other_seat_id(seat.player_id)
-                await session.send_to_seat(other_id, {"type": "OPPONENT_SUBMITTED"})
+                for other_id in session.other_seat_ids(seat.player_id):
+                    await session.send_to_seat(other_id, {"type": "OPPONENT_SUBMITTED"})
                 return SubmitOrdersResponse(
                     accepted=len(errors) == 0,
                     status="waiting_for_opponent",
@@ -240,7 +241,7 @@ async def submit_orders(game_id: str, request: SubmitOrdersRequest):
             await session.execute_turn()
             logger.info(f"Game {game_id}: Turn {session.game.turn} resolved")
 
-            for seat_id in SEAT_IDS:
+            for seat_id in session.seats:
                 await session.send_to_seat(
                     seat_id,
                     {

@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from .seat_ids import SEAT_IDS
+
 
 @dataclass
 class Fleet:
@@ -13,7 +15,7 @@ class Fleet:
     """
 
     id: str  # Unique identifier (e.g., "p1-003")
-    owner: str  # "p1" or "p2"
+    owner: str  # "p1".."p4"
     ships: int  # Ship count
     origin: str  # Origin star ID
     dest: str  # Destination star ID
@@ -22,8 +24,8 @@ class Fleet:
 
     def __post_init__(self):
         """Validate fleet data after initialization."""
-        if self.owner not in ("p1", "p2"):
-            raise ValueError(f"Invalid owner: {self.owner} (must be 'p1' or 'p2')")
+        if self.owner not in SEAT_IDS:
+            raise ValueError(f"Invalid owner: {self.owner} (must be one of 'p1'..'p4')")
         if self.ships <= 0:
             raise ValueError(f"Invalid ships: {self.ships} (must be > 0)")
         if self.dist_remaining < 0:

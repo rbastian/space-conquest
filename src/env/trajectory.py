@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
+from ..engine.diplomacy import Message, message_to_dict
+from ..engine.outcome import Outcome
 from ..models.game import Game
 from ..models.order import Order
 from ..utils.serialization import _serialize_fleet, _serialize_star
@@ -23,12 +25,24 @@ def turn_meta(controller: object) -> dict[str, Any] | None:
 
 
 def final_stats(game: Game) -> dict[str, Any]:
-    """Collect the engine's per-seat match totals."""
-    return {
+    """Collect the engine's per-seat match totals (every seat of the game)."""
+    tables = {
         "ships_produced": game.ships_produced,
         "ships_lost_combat": game.ships_lost_combat,
         "ships_lost_hyperspace": game.ships_lost_hyperspace,
         "ships_lost_rebellion": game.ships_lost_rebellion,
+    }
+    return {key: {seat: table.get(seat, 0) for seat in game.seats} for key, table in tables.items()}
+
+
+def outcome_to_dict(outcome: Outcome) -> dict[str, Any]:
+    """JSON form of an Outcome as stored in ``match_end``."""
+    return {
+        "winner": outcome.winner,
+        "draw": list(outcome.draw),
+        "eliminated": dict(outcome.eliminated),
+        "truncated": outcome.truncated,
+        "results": dict(outcome.results),
     }
 
 
@@ -115,6 +129,13 @@ class TrajectoryLogger:
             fleets=[_serialize_fleet(fleet) for fleet in game.fleets],
         )
 
+    def log_messages(self, game_id: str, messages: Sequence[Message]) -> None:
+        """One ``message`` record per accepted message."""
+        for message in messages:
+            fields = message_to_dict(message)
+            fields["turn"] = fields.pop("turn_sent")
+            self._write("message", game_id, **fields)
+
     def log_match_end(
         self,
         game_id: str,
@@ -122,7 +143,9 @@ class TrajectoryLogger:
         turns: int,
         truncated: bool,
         final_stats: dict[str, Any],
+        outcome: Outcome | None = None,
     ) -> None:
+        extra = {} if outcome is None else {"outcome": outcome_to_dict(outcome)}
         self._write(
             "match_end",
             game_id,
@@ -130,6 +153,7 @@ class TrajectoryLogger:
             turns=turns,
             truncated=truncated,
             final_stats=final_stats,
+            **extra,
         )
 
 

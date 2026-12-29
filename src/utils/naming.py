@@ -60,11 +60,20 @@ def _model_word(spec: str) -> str:
 
 
 def _surname(seat: str, seed: int) -> str:
-    """Pick the surname for `seat` so that P1 and P2 never share one in the same game."""
+    """Pick the surname for `seat` so that no two seats share one in the same game.
+
+    P1 and P2 draw exactly as in 2-player games; P3 and P4 continue the same stream
+    and pick from the names still unused.
+    """
     rng = Random(seed)
     first = rng.randrange(len(ADMIRAL_SURNAMES))
     second = (first + 1 + rng.randrange(len(ADMIRAL_SURNAMES) - 1)) % len(ADMIRAL_SURNAMES)
-    return ADMIRAL_SURNAMES[first if seat == "p1" else second]
+    picks = [first, second]
+    for _ in ("p3", "p4"):
+        left = [i for i in range(len(ADMIRAL_SURNAMES)) if i not in picks]
+        picks.append(left[rng.randrange(len(left))])
+    index = {"p1": 0, "p2": 1, "p3": 2, "p4": 3}[seat]
+    return ADMIRAL_SURNAMES[picks[index]]
 
 
 def get_player_display_name(seat: str, spec: str, seed: int) -> str:

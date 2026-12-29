@@ -229,8 +229,8 @@ def _process_star_production(game: Game, star: Star) -> None:
         game: Current game state
         star: Star to produce ships at
     """
-    # Only controlled stars produce
-    if star.owner is None:
+    # Only controlled stars produce; eliminated seats produce nothing.
+    if star.owner is None or star.owner in game.eliminated:
         return
 
     owner = star.owner

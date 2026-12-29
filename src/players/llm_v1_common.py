@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from ..engine.diplomacy import BROADCAST, OutgoingMessage
 from ..env.observation import (
     ObservedStar,
     PlayerObservation,
@@ -97,7 +98,19 @@ class TurnTelemetry:
         return meta
 
 
-def build_system_prompt(lessons: Sequence[str] | None, *, memory: bool = False) -> str:
+DIPLOMACY_PROMPT = """\
+Multiplayer & Diplomacy: this game has {n} seats, so you face {others} opponents (the other seats). \
+Several opponents can attack you, and the winner is the last seat standing. Each turn you may send \
+free-text messages with `send_message(to, text)`, where `to` is an opponent seat id or `"all"` to \
+broadcast. You may send one broadcast, or at most one message per opponent, each turn. Messages are \
+delivered at the start of the next turn and appear in `messages_received`. Promises and agreements \
+are not binding: nobody, including you, is forced to keep them, and opponents may lie. Judge \
+messages against what you observe."""
+
+
+def build_system_prompt(
+    lessons: Sequence[str] | None, *, memory: bool = False, num_players: int = 2
+) -> str:
     """Return ``SYSTEM_PROMPT``, followed by the lessons section when there are lessons."""
     section = format_lessons_section(lessons or [])
     prompt = f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
@@ -106,6 +119,8 @@ def build_system_prompt(lessons: Sequence[str] | None, *, memory: bool = False) 
             "\n\nMemory contains past observations, orders and your notes, which you can "
             "rewrite each turn with the optional notes field in finalize_turn."
         )
+    if num_players >= 3:
+        prompt += "\n\n" + DIPLOMACY_PROMPT.format(n=num_players, others=num_players - 1)
     return prompt
 
 
@@ -293,7 +308,34 @@ LOG_TRIM_TARGET = 12_000
 NOTES_CAP = 4_000
 
 
-def tool_specs(memory: bool) -> tuple[ToolSpec, ...]:
+SEND_MESSAGE_SPEC = ToolSpec(
+    name="send_message",
+    description=(
+        "Send a free-text diplomatic message to one opponent seat or to all of them. "
+        "Delivered next turn; promises are not binding."
+    ),
+    schema={
+        "type": "object",
+        "properties": {
+            "to": {
+                "type": "string",
+                "description": 'Opponent seat id (e.g. "p2") or "all" to broadcast.',
+            },
+            "text": {"type": "string", "description": "Message text."},
+        },
+        "required": ["to", "text"],
+    },
+)
+
+
+def tool_specs(memory: bool, diplomacy: bool = False) -> tuple[ToolSpec, ...]:
+    specs = _base_tool_specs(memory)
+    if diplomacy:
+        return (*specs[:-1], SEND_MESSAGE_SPEC, specs[-1])
+    return specs
+
+
+def _base_tool_specs(memory: bool) -> tuple[ToolSpec, ...]:
     if not memory:
         return TOOL_SPECS
     schema = FINALIZE_TURN_SPEC.schema
@@ -326,6 +368,11 @@ def _turn_entry(obs: PlayerObservation, orders: Sequence[Order]) -> str:
         facts.append(
             f"rebellion {r['star']} garrison {r['garrison_before']} vs {r['rebel_ships']} {r['outcome']}"
         )
+    for m in obs.messages_received:
+        facts.append(f"msg from {m.sender}: {m.text}")
+    for m in obs.messages_sent:
+        target = BROADCAST if m.broadcast else ",".join(m.recipients)
+        facts.append(f"msg to {target}: {m.text}")
     moves = ", ".join(f"{o.from_star}->{o.to_star} {o.ships}" for o in orders)
     facts.append(f"orders {moves or 'none'}")
     return f"Turn {obs.turn}: " + "; ".join(facts)
@@ -551,6 +598,25 @@ def _run_simulate_combat(payload: Any) -> tuple[str, bool]:
     return json.dumps(asdict(result)), False
 
 
+def _run_send_message(
+    obs: PlayerObservation, payload: Any, outbox: list[OutgoingMessage] | None
+) -> tuple[str, bool]:
+    if outbox is None or obs.num_players < 3:
+        return json.dumps({"error": "send_message is not available in this game."}), True
+    to = payload.get("to") if isinstance(payload, dict) else None
+    text = payload.get("text") if isinstance(payload, dict) else None
+    if not isinstance(to, str) or not isinstance(text, str) or not text.strip():
+        return json.dumps(
+            {"error": "send_message requires string 'to' and non-empty 'text'."}
+        ), True
+    if to != BROADCAST and (to == obs.player_id or to not in obs.seats):
+        return json.dumps(
+            {"error": f"Unknown recipient {to!r}; use an opponent seat or 'all'."}
+        ), True
+    outbox.append(OutgoingMessage(to=to, text=text))
+    return json.dumps({"status": "queued", "to": to}), False
+
+
 @dataclass
 class ToolResult:
     content: str
@@ -572,8 +638,11 @@ def run_tool(
     *,
     is_last_round: bool,
     memory: TurnMemory | None = None,
+    outbox: list[OutgoingMessage] | None = None,
 ) -> ToolResult | FinalizedTurn:
     """Return feedback for another round or the turn's final orders and plan."""
+    if name == SEND_MESSAGE_SPEC.name:
+        return ToolResult(*_run_send_message(obs, payload, outbox))
     if name == FIND_ROUTE_SPEC.name:
         return ToolResult(*_run_find_route(obs, payload))
     if name == SIMULATE_COMBAT_SPEC.name:

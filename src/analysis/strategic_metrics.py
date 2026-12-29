@@ -12,6 +12,7 @@ This module provides comprehensive strategic analysis across multiple dimensions
 from ..models.game import Game
 from ..models.star import Star
 from .game_stage import calculate_game_stage
+from .game_stage import get_opponent_id as _get_opponent_id
 
 
 def calculate_strategic_metrics(game: Game, player_id: str, turn: int) -> dict:
@@ -35,7 +36,7 @@ def calculate_strategic_metrics(game: Game, player_id: str, turn: int) -> dict:
     if not player:
         raise ValueError(f"Player {player_id} not found in game")
 
-    opponent_id = _get_opponent_id(player_id)
+    opponent_id = _get_opponent_id(player_id, game)
 
     # Calculate all metric categories
     spatial_metrics = _calculate_spatial_awareness(game, player_id, opponent_id)
@@ -379,18 +380,6 @@ def _get_player_stars(game: Game, player_id: str) -> list[Star]:
         List of Star objects owned by the player
     """
     return [star for star in game.stars if star.owner == player_id]
-
-
-def _get_opponent_id(player_id: str) -> str:
-    """Get the opponent's player ID.
-
-    Args:
-        player_id: The current player ID ("p1" or "p2")
-
-    Returns:
-        The opponent's player ID
-    """
-    return "p1" if player_id == "p2" else "p2"
 
 
 def _get_star_by_id(game: Game, star_id: str) -> Star:

@@ -1,25 +1,28 @@
-"""Phase 3: Victory condition checking.
+"""Victory phase: elimination, last seat standing, draws.
 
 This module handles:
-1. Checking if Player 1 captured Player 2's home star
-2. Checking if Player 2 captured Player 1's home star
-3. Determining winner (p1, p2, draw, or None)
+1. Eliminating every living seat whose home star another seat owns after combat
+2. Cleanup of eliminated seats when the game goes on (2+ seats still alive)
+3. Determining the winner (a seat id, "draw", or None)
 """
 
 from ..models.game import Game
 
 
 def check_victory(game: Game) -> bool:
-    """Execute Phase 3: Victory Assessment.
+    """Execute the victory phase.
 
-    Check victory conditions after Phase 2 combat:
-    1. Check if Player 1 captured Player 2's home star this turn
-    2. Check if Player 2 captured Player 1's home star this turn
-    3. Victory logic:
-       - Both captured opponent homes → game.winner = "draw"
-       - Only P1 captured P2 home → game.winner = "p1"
-       - Only P2 captured P1 home → game.winner = "p2"
-       - Neither captured → game.winner = None (continue)
+    A living seat whose home star is owned by another seat is eliminated this
+    turn (``game.eliminated[seat] = game.turn``); the captor keeps the home.
+    Then:
+    - one living seat left -> it wins (``game.winner = seat``);
+    - every seat that was alive fell this turn -> ``game.winner = "draw"`` and
+      ``game.drawn_seats`` lists them (a 2-player mutual capture);
+    - otherwise the game goes on and each eliminated seat's other stars turn
+      neutral (their garrison becomes the NPC defenders) and its fleets are
+      removed. No cleanup happens on the turn that decides the game.
+
+    ``game.eliminations_last_turn`` records this turn's eliminations.
 
     Args:
         game: Current game state
@@ -27,41 +30,43 @@ def check_victory(game: Game) -> bool:
     Returns:
         True if game has a winner (including draw), False otherwise
     """
-    # Get home star IDs
-    p1_home = game.players["p1"].home_star
-    p2_home = game.players["p2"].home_star
+    stars = {star.id: star for star in game.stars}
+    living = game.living_seats()
+    fallen: list[dict] = []
+    for seat in living:
+        home = stars.get(game.players[seat].home_star)
+        if home is None:
+            raise ValueError("Home stars not found in game state")
+        if home.owner is not None and home.owner != seat:
+            fallen.append(
+                {"seat": seat, "captor": home.owner, "home_star": home.id, "turn": game.turn}
+            )
 
-    # Find the home stars
-    p1_home_star = None
-    p2_home_star = None
+    game.eliminations_last_turn = fallen
+    for record in fallen:
+        game.eliminated[record["seat"]] = game.turn
 
-    for star in game.stars:
-        if star.id == p1_home:
-            p1_home_star = star
-        if star.id == p2_home:
-            p2_home_star = star
-
-    if p1_home_star is None or p2_home_star is None:
-        raise ValueError("Home stars not found in game state")
-
-    # Check who captured whose home
-    p1_captured_p2_home = p2_home_star.owner == "p1"  # P1 captured P2's home
-    p2_captured_p1_home = p1_home_star.owner == "p2"  # P2 captured P1's home
-
-    # Determine winner
-    if p1_captured_p2_home and p2_captured_p1_home:
-        # Both captured opponent's home - draw
+    survivors = game.living_seats()
+    if len(survivors) == 1:
+        game.winner = survivors[0]
+        return True
+    if not survivors:
         game.winner = "draw"
+        game.drawn_seats = [record["seat"] for record in fallen]
         return True
-    elif p2_captured_p1_home:
-        # P2 captured P1's home - P2 wins
-        game.winner = "p2"
-        return True
-    elif p1_captured_p2_home:
-        # P1 captured P2's home - P1 wins
-        game.winner = "p1"
-        return True
-    else:
-        # No victory yet
-        game.winner = None
-        return False
+
+    for record in fallen:
+        _clean_up(game, record["seat"])
+    game.winner = None
+    return False
+
+
+def _clean_up(game: Game, seat: str) -> None:
+    """Turn the eliminated ``seat``'s stars neutral and remove its fleets."""
+    for star in game.stars:
+        garrison = star.stationed_ships.pop(seat, 0)
+        if star.owner == seat:
+            star.owner = None
+            star.npc_ships = garrison
+    game.fleets = [fleet for fleet in game.fleets if fleet.owner != seat]
+    game.players[seat].fleets = []

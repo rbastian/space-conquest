@@ -38,6 +38,8 @@ KEPT_FLAGS = {
     "--save",
     "--p1",
     "--p2",
+    "--p3",
+    "--p4",
     "--home-placement",
     "--log-trajectory",
 }

@@ -7,6 +7,7 @@ into Order objects that can be executed by the game engine.
 import re
 from enum import Enum
 
+from ..engine.diplomacy import BROADCAST, OutgoingMessage
 from ..models.order import Order
 
 
@@ -35,6 +36,27 @@ class OrderParseError(Exception):
 
 class CommandParser:
     """Parse natural language commands into Orders."""
+
+    def parse_message(self, command: str) -> OutgoingMessage | None:
+        """Parse 'msg <seat|all> <text>' into an OutgoingMessage.
+
+        Returns None if the command is not a message command; raises
+        OrderParseError if it is one but is malformed.
+        """
+        parts = command.strip().split(None, 2)
+        if not parts or parts[0].lower() != "msg":
+            return None
+        usage = "Usage: msg <seat|all> <text>   e.g. msg p2 let us stop fighting"
+        if len(parts) < 3:
+            raise OrderParseError(ErrorType.SYNTAX_ERROR, f"Incomplete message. {usage}")
+        target = parts[1].lower()
+        if target != BROADCAST and not (
+            len(target) == 2 and target[0] == "p" and target[1] in "1234"
+        ):
+            raise OrderParseError(
+                ErrorType.SYNTAX_ERROR, f"Unknown recipient '{parts[1]}'. {usage}"
+            )
+        return OutgoingMessage(target, parts[2].strip())
 
     def parse(self, command: str) -> Order | None:
         """Parse a command string into an Order.

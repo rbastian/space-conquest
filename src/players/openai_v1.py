@@ -22,6 +22,7 @@ from .llm_v1_common import (
     FINALIZE_NUDGE,
     FatalProviderError,
     FinalizedTurn,
+    OutgoingMessage,
     Plan,
     TurnMemory,
     TurnTelemetry,
@@ -73,11 +74,9 @@ class OpenAIV1Player:
         self.max_tool_rounds = max_tool_rounds
         self.plan = Plan()
         self.lessons: list[str] | None = None if lessons is None else list(lessons)
-        self._tools = [
-            cast(FunctionToolParam, {**to_openai_tool(spec), "strict": False})
-            for spec in tool_specs(memory)
-        ]
+        self._tools = self._tools_for(2)
         self._instructions = build_system_prompt(self.lessons, memory=memory)
+        self._outbox: list[OutgoingMessage] = []
         self._owns_client = client is None
         if client is None:
             api_key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -96,9 +95,21 @@ class OpenAIV1Player:
         }
         self._turn = TurnTelemetry(self.usage_stats())
 
+    def _tools_for(self, num_players: int) -> list[FunctionToolParam]:
+        return [
+            cast(FunctionToolParam, {**to_openai_tool(spec), "strict": False})
+            for spec in tool_specs(self.memory, num_players >= 3)
+        ]
+
+    def pop_outgoing_messages(self) -> list[OutgoingMessage]:
+        """Return the messages sent through send_message since the last call."""
+        messages, self._outbox = self._outbox, []
+        return messages
+
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         self.plan = Plan()
         self._memory = TurnMemory() if self.memory else None
+        self._outbox = []
 
     def close(self) -> None:
         close = getattr(self._client, "close", None)
@@ -128,6 +139,11 @@ class OpenAIV1Player:
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         self._turn = TurnTelemetry(self.usage_stats())
+        self._outbox = []
+        self._tools = self._tools_for(obs.num_players)
+        self._instructions = build_system_prompt(
+            self.lessons, memory=self.memory, num_players=obs.num_players
+        )
         try:
             self.plan = prune_expired_intents(self.plan, obs.turn)
             try:
@@ -195,7 +211,14 @@ class OpenAIV1Player:
                 if not item.call_id or not item.name or item.status not in (None, "completed"):
                     raise ValueError("Invalid function call")
                 payload = json.loads(item.arguments)
-                result = run_tool(obs, item.name, payload, is_last_round=last, memory=self._memory)
+                result = run_tool(
+                    obs,
+                    item.name,
+                    payload,
+                    is_last_round=last,
+                    memory=self._memory,
+                    outbox=self._outbox,
+                )
                 if isinstance(result, FinalizedTurn):
                     if result.orders is None:
                         raise ValueError("Invalid finalize_turn orders")
