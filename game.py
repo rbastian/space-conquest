@@ -183,8 +183,11 @@ class GameOrchestrator:
                     pid: build_observation(self.game, pid) for pid in self.game.living_seats()
                 }
 
+            logged_before = len(self.game.message_log)
             orders = self._collect_player_orders(observations)
             self._resolve_turn(orders)
+            if log:
+                log.log_messages(game_id, self.game.message_log[logged_before:])
             if not self.use_tui:
                 self.display.show_turn_comparison(self.game)
 
@@ -207,15 +210,23 @@ class GameOrchestrator:
                         orders[pid],
                         self.game.order_errors.get(pid, []),
                         reward,
-                        terminated=winner is not None,
-                        truncated=winner is None and self.game.turn > MAX_TURNS,
+                        terminated=winner is not None or not self.game.is_alive(pid),
+                        truncated=winner is None
+                        and self.game.is_alive(pid)
+                        and self.game.turn > MAX_TURNS,
                         meta=turn_meta(controller),
                     )
 
         turns = self.game.duration(MAX_TURNS)
         if log:
             log.log_match_end(
-                game_id, self.game.winner, turns, self.game.winner is None, final_stats(self.game)
+                game_id,
+                self.game.winner,
+                turns,
+                self.game.winner is None,
+                final_stats(self.game),
+                # 2-player logs stay byte-identical to before multiplayer (AC1).
+                game_outcome(self.game, MAX_TURNS) if len(self.game.seats) > 2 else None,
             )
         if self.tui:
             report = self.display.format_final_turn(

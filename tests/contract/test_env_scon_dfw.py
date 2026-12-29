@@ -32,8 +32,9 @@ class Recorder:
 
     def reset(self, player_id: str, seed: int | None = None) -> None:
         self.seat = player_id
-        if hasattr(self.inner, "reset"):
-            self.inner.reset(player_id, seed)
+        reset = getattr(self.inner, "reset", None)
+        if callable(reset):
+            reset(player_id, seed)
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         CALLS.append((obs.player_id, obs.turn))

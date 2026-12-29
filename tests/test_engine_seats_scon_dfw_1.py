@@ -60,6 +60,7 @@ def test_ru_and_npc_rules_unchanged(n, placement):
         homes = {p.home_star for p in game.players.values()}
         for s in game.stars:
             if s.id in homes:
+                assert s.owner is not None
                 assert (s.base_ru, s.npc_ships, s.stationed_ships[s.owner]) == (4, 0, 4)
             else:
                 assert s.owner is None and 1 <= s.base_ru <= 3 and s.npc_ships == s.base_ru

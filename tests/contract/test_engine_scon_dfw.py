@@ -111,8 +111,9 @@ def test_golden_two_player_game_is_byte_identical(index):
     )
     ctrls = {pid: create_controller(specs[pid], seed=seed) for pid in ("p1", "p2")}
     for pid, c in ctrls.items():
-        if hasattr(c, "reset"):
-            c.reset(pid, seed)
+        reset = getattr(c, "reset", None)
+        if callable(reset):
+            reset(pid, seed)
     obs, _ = env.reset(seed=seed)
     hashes, rewards_log = [], []
     while env.agents:

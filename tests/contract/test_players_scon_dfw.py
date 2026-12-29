@@ -116,8 +116,9 @@ def test_three_player_llm_game_with_messages_runs_with_fake_clients():
         "p3": create_controller("bot:greedy", seed=3),
     }
     for pid, c in controllers.items():
-        if hasattr(c, "reset"):
-            c.reset(pid, 3)
+        reset = getattr(c, "reset", None)
+        if callable(reset):
+            reset(pid, 3)
     env = GameEnv(num_players=3, max_turns=turns)
     obs, _ = env.reset(seed=3)
     while env.agents:
@@ -141,8 +142,9 @@ def test_bots_play_many_seats_and_send_nothing(n, spec):
     obs, _ = env.reset(seed=11)
     bots = {pid: create_controller(spec, seed=11) for pid in env.possible_agents}
     for pid, bot in bots.items():
-        if hasattr(bot, "reset"):
-            bot.reset(pid, 11)
+        reset = getattr(bot, "reset", None)
+        if callable(reset):
+            reset(pid, 11)
     while env.agents:
         orders = {pid: bots[pid].get_orders(obs[pid]) for pid in env.agents}
         assert all(collect_outgoing_messages(bots[pid]) == [] for pid in env.agents)
