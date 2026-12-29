@@ -69,6 +69,7 @@ class Raider:
 
     def get_orders(self, obs):
         time.sleep(self.delay)
+        assert self.orch is not None
         game = self.orch.game
         if game.turn == RAID_TURN:
             home = next(s for s in game.stars if s.id == game.players[self.victim].home_star)
