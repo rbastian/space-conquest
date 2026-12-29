@@ -22,6 +22,7 @@ from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
     FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
+    FINALIZE_TURN_SPEC,
     FatalProviderError,
     FinalizedTurn,
     OutgoingMessage,
@@ -214,10 +215,8 @@ class GeminiV1Player:
             # Replay the complete model turn, including thought signatures on any part.
             contents.append(content)
             replies: list[types.Part] = []
-            for part in content.parts:
-                call = part.function_call
-                if call is None:
-                    continue
+            calls = (part.function_call for part in content.parts if part.function_call is not None)
+            for call in sorted(calls, key=lambda call: call.name == FINALIZE_TURN_SPEC.name):
                 if not call.name or not isinstance(call.args, dict):
                     raise ValueError("Invalid Gemini function call")
                 result = run_tool(
