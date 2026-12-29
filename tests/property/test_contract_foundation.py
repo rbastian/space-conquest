@@ -309,7 +309,7 @@ def test_seed_and_placement_ranges_are_reachable():
 
 @given(st.deferred(strategies.new_games))
 def test_new_games_match_game_env_reset(game):
-    ref = GameEnv(home_placement=game.home_placement)
+    ref = GameEnv(home_placement=game.home_placement, num_players=game.num_players)
     ref.reset(game.seed)
     assert canonical_state(game) == canonical_state(ref.game)
     assert game.turn == 1 and game.winner is None and game.fleets == []
@@ -318,7 +318,7 @@ def test_new_games_match_game_env_reset(game):
 @given(st.data())
 def test_valid_orders_are_accepted_in_full(data):
     game = data.draw(strategies.played_games(max_turns=6))
-    seat = data.draw(st.sampled_from(strategies.SEATS))
+    seat = data.draw(st.sampled_from(game.living_seats()))
     before = canonical_state(game)
     orders = data.draw(strategies.valid_orders(game, seat))
     assert canonical_state(game) == before  # drawing never mutates
@@ -334,11 +334,11 @@ def test_valid_orders_are_accepted_in_full(data):
 
 
 @given(st.data())
-def test_turn_orders_cover_both_seats(data):
+def test_turn_orders_cover_living_seats(data):
     game = data.draw(strategies.new_games())
     for kind in ("valid", "any"):
         orders = data.draw(strategies.turn_orders(game, kind))
-        assert set(orders) == {"p1", "p2"}
+        assert set(orders) == set(game.living_seats()) == set(game.seats)
 
 
 def _overcommits(game, seat, orders) -> bool:

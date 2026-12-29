@@ -14,6 +14,7 @@ from typing import Literal
 
 from hypothesis import strategies as st
 
+from src.engine.diplomacy import BROADCAST, MAX_MESSAGE_CHARS, OutgoingMessage
 from src.engine.map_generator import generate_map
 from src.engine.turn_executor import TurnExecutor
 from src.models.game import Game, HomePlacement
@@ -173,6 +174,28 @@ def turn_orders(game: Game, kind: OrderKind = "valid") -> st.SearchStrategy[dict
     """
     per_seat = valid_orders if kind == "valid" else any_orders
     return st.fixed_dictionaries({pid: per_seat(game, pid) for pid in game.living_seats()})
+
+
+def turn_messages(game: Game) -> st.SearchStrategy[dict[str, list[OutgoingMessage]]]:
+    """Messages for every living seat: ``{seat: [OutgoingMessage, ...]}``.
+
+    Mixes accepted and rejected messages: private ones to other seats (living
+    or eliminated), to the sender itself and to a seat that does not exist,
+    broadcasts, blank text and text longer than ``MAX_MESSAGE_CHARS``.
+    Draws from ``game`` only; never mutates it.
+    """
+    text = st.one_of(
+        st.text(min_size=1, max_size=40),
+        st.just("   "),
+        st.just("x" * (MAX_MESSAGE_CHARS + 20)),
+    )
+
+    def for_seat(seat: str) -> st.SearchStrategy[list[OutgoingMessage]]:
+        targets = [*game.seats, BROADCAST, "p9"]
+        message = st.builds(OutgoingMessage, st.sampled_from(targets), text)
+        return st.lists(message, min_size=0, max_size=3)
+
+    return st.fixed_dictionaries({seat: for_seat(seat) for seat in game.living_seats()})
 
 
 def played_games(

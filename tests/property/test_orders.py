@@ -22,7 +22,6 @@ from src.models.game import Game
 from src.models.order import Order
 from tests.property.driver import canonical_state, total_ships
 from tests.property.strategies import (
-    SEATS,
     UNKNOWN_STAR_IDS,
     any_orders,
     played_games,
@@ -100,8 +99,8 @@ def _unknown_dest_order(data: st.DataObject, origin: str, ships: int) -> Order:
 def test_over_commitment_rejects_whole_set(data: st.DataObject) -> None:
     """Orders that each fit alone but together exceed a star's ships reject the whole list."""
     game = data.draw(played_games(max_turns=2))
-    seat = data.draw(st.sampled_from(SEATS))
-    other = SEATS[1 - SEATS.index(seat)]
+    seat = data.draw(st.sampled_from(game.living_seats()))
+    other = data.draw(st.sampled_from([x for x in game.living_seats() if x != seat]))
     origin = _ensure_ships(game, seat, 2)
     available = game.stars[[s.id for s in game.stars].index(origin)].stationed_ships[seat]
     first = data.draw(st.integers(1, available))
@@ -142,7 +141,7 @@ def test_over_commitment_rejects_whole_set(data: st.DataObject) -> None:
 def test_lenient_individual_errors(data: st.DataObject) -> None:
     """Orders naming a non-existent star are skipped one by one; the rest are executed."""
     game = data.draw(played_games(max_turns=2))
-    seat = data.draw(st.sampled_from(SEATS))
+    seat = data.draw(st.sampled_from(game.living_seats()))
     origin = _ensure_ships(game, seat, 1)
     star_ids = [s.id for s in game.stars if s.id != origin]
 
@@ -219,7 +218,7 @@ def _malformed(data: st.DataObject, game: Game, seat: str) -> tuple[Order, str, 
 def test_malformed_orders_never_crash(data: st.DataObject) -> None:
     """Malformed Order values are rejected by Order and never crash or launch a fleet."""
     game = data.draw(played_games(max_turns=2))
-    seat = data.draw(st.sampled_from(SEATS))
+    seat = data.draw(st.sampled_from(game.living_seats()))
     _ensure_ships(game, seat, 1)
 
     built = [_malformed(data, game, seat) for _ in range(data.draw(st.integers(1, 3)))]
@@ -232,11 +231,11 @@ def test_malformed_orders_never_crash(data: st.DataObject) -> None:
     orders = _insert(data, valid, malformed)
 
     before = copy.deepcopy(game)
-    ships_before = {s: total_ships(game, s) for s in SEATS}
+    ships_before = {s: total_ships(game, s) for s in game.seats}
     game = _run(game, {seat: orders})  # must not raise
 
     assert len(game.order_errors.get(seat, [])) >= 1
-    for s in SEATS:
+    for s in game.seats:
         assert total_ships(game, s) == ships_before[s]
     for fleet in _new_fleets(before, game, seat):
         _, ships, origin, dest, _ = fleet
@@ -245,7 +244,7 @@ def test_malformed_orders_never_crash(data: st.DataObject) -> None:
     for star in game.stars:
         assert all(n >= 0 for n in star.stationed_ships.values())
     # Only the malformed orders are rejected here; each of them is rejected.
-    assert not game.order_errors.get(SEATS[1 - SEATS.index(seat)])
+    assert not any(game.order_errors.get(x) for x in game.seats if x != seat)
 
 
 # --- other seat ------------------------------------------------------------
@@ -255,8 +254,8 @@ def test_malformed_orders_never_crash(data: st.DataObject) -> None:
 def test_orders_do_not_touch_other_seat(data: st.DataObject) -> None:
     """Whatever one seat orders (valid or not), the other seat's state is untouched."""
     game = data.draw(played_games(max_turns=2))
-    seat = data.draw(st.sampled_from(SEATS))
-    other = SEATS[1 - SEATS.index(seat)]
+    seat = data.draw(st.sampled_from(game.living_seats()))
+    other = data.draw(st.sampled_from([x for x in game.living_seats() if x != seat]))
     _ensure_ships(game, seat, 1)
     orders = data.draw(any_orders(game, seat))
     orders += data.draw(valid_orders(game, seat))
@@ -288,8 +287,8 @@ def test_orders_do_not_touch_other_seat(data: st.DataObject) -> None:
 def test_same_route_orders_merge_into_one_fleet(data: st.DataObject) -> None:
     """Valid orders sharing (from, to) launch one fleet per route, in first-seen route order."""
     game = data.draw(played_games(max_turns=2))
-    seat = data.draw(st.sampled_from(SEATS))
-    other = SEATS[1 - SEATS.index(seat)]
+    seat = data.draw(st.sampled_from(game.living_seats()))
+    other = data.draw(st.sampled_from([x for x in game.living_seats() if x != seat]))
 
     drawn = data.draw(valid_orders(game, seat))
     splittable = [i for i, o in enumerate(drawn) if o.ships >= 2]
