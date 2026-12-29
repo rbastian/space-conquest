@@ -4,6 +4,7 @@ This module displays game state information including controlled stars,
 fleets in transit, and combat results.
 """
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from ..engine.outcome import Outcome
@@ -836,7 +837,7 @@ class DisplayManager:
         names = [self._get_display_name(seat, game) for seat in game.seats]
         col_width = max(*(len(n) for n in names), 10) + 2
 
-        def row(label: str, values: list[int | str]) -> str:
+        def row(label: str, values: Sequence[object]) -> str:
             return f"{label:<25} " + " ".join(f"{v:>{col_width}}" for v in values)
 
         lines.append(row("Metric", names))
@@ -892,7 +893,7 @@ class DisplayManager:
         col_width = max(*(len(n) for n in names), 10) + 2
         rule = "-" * (25 + (col_width + 1) * len(names))
 
-        def row(label: str, values: list[int | str]) -> str:
+        def row(label: str, values: Sequence[object]) -> str:
             return f"{label:<25} " + " ".join(f"{v:>{col_width}}" for v in values)
 
         print(row("Tool", names))

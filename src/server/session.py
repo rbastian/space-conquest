@@ -115,8 +115,16 @@ class GameSession:
         return None
 
     def other_seat_id(self, player_id: str) -> str:
-        """Return the opponent seat ID for `player_id`."""
+        """Return the opponent seat ID for `player_id` (two-seat games)."""
         return "p2" if player_id == "p1" else "p1"
+
+    def other_seat_ids(self, player_id: str) -> list[str]:
+        """Return the other seats of the game, in seat order."""
+        return [seat_id for seat_id in self.seats if seat_id != player_id]
+
+    def awaited_seats(self) -> list[Seat]:
+        """Seats whose orders the turn still needs: every seat not eliminated."""
+        return [seat for seat_id, seat in self.seats.items() if self.game.is_alive(seat_id)]
 
     def phase_for(self, player_id: str) -> str:
         """Return the current phase from `player_id`'s perspective."""
@@ -165,6 +173,8 @@ class GameSession:
             "yourStars": controlled_stars,
             "yourFleets": own_fleets,
             "displayNames": player_display_names(self.game.controller_specs, self.game.seed),
+            "seats": list(self.game.seats),
+            "eliminated": dict(self.game.eliminated),
         }
 
     def _serialize_star(self, star: Star, visited: bool = True, show_ships: bool = True) -> dict:
@@ -182,11 +192,7 @@ class GameSession:
                 "visited": False,
             }
 
-        p1 = self.game.players.get("p1")
-        p2 = self.game.players.get("p2")
-        is_home = (p1 is not None and star.id == p1.home_star) or (
-            p2 is not None and star.id == p2.home_star
-        )
+        is_home = any(player.home_star == star.id for player in self.game.players.values())
         ships: int | None = None
         if show_ships:
             ships = star.stationed_ships.get(star.owner, 0) if star.owner else star.npc_ships
@@ -306,7 +312,9 @@ class GameSession:
 
         logger.info(
             f"Executing turn {self.game.turn}: "
-            f"p1={len(orders_dict['p1'])} orders, p2={len(orders_dict['p2'])} orders"
+            + ", ".join(
+                f"{seat_id}={len(orders)} orders" for seat_id, orders in orders_dict.items()
+            )
         )
 
         self.game = self.executor.execute_phase_orders(self.game, orders_dict)
@@ -362,7 +370,10 @@ class GameSessionManager:
         self.sessions: dict[str, GameSession] = {}
 
     async def create_session(
-        self, seed: int | None = None, home_placement: HomePlacement = "corners"
+        self,
+        seed: int | None = None,
+        home_placement: HomePlacement = "corners",
+        num_players: int = 2,
     ) -> GameSession:
         """Create a new two-seat game session.
 
@@ -378,9 +389,9 @@ class GameSessionManager:
         if seed is None:
             seed = uuid.uuid4().int % (2**32)
 
-        game = generate_map(seed=seed, home_placement=home_placement)
+        game = generate_map(seed=seed, home_placement=home_placement, num_players=num_players)
 
-        seats = {player_id: Seat(player_id=player_id) for player_id in SEAT_IDS}
+        seats = {player_id: Seat(player_id=player_id) for player_id in game.seats}
 
         session = GameSession(
             id=game_id,
