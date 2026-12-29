@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.engine import turn_executor
-from src.engine.diplomacy import OutgoingMessage, message_to_dict, submit_messages
 from src.engine.combat import CombatEvent, RebellionEvent
+from src.engine.diplomacy import OutgoingMessage, message_to_dict, submit_messages
 from src.engine.movement import FleetArrival, HyperspaceLoss
 from src.models.game import Game
 from src.models.order import Order

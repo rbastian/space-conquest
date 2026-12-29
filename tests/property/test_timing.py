@@ -494,9 +494,7 @@ def test_victory_and_turn_counter(data):
 
     held = _stars(trace.phase("rebellions"))
     fallen = [
-        seat
-        for seat in living
-        if held[game.players[seat].home_star].owner not in (None, seat)
+        seat for seat in living if held[game.players[seat].home_star].owner not in (None, seat)
     ]
     survivors = [seat for seat in living if seat not in fallen]
     if len(survivors) == 1:
@@ -527,9 +525,7 @@ def test_eliminated_seat_owns_nothing_after_a_non_final_elimination(data):
     alive: the game goes on, and from that turn the fallen seat owns no star
     and no fleet and holds no ship anywhere. It stays out of the orders (its
     orders are ignored), of production and of the living seats."""
-    game = data.draw(
-        played_games(max_turns=3, num_players=st.sampled_from([3, 4])), label="game"
-    )
+    game = data.draw(played_games(max_turns=3, num_players=st.sampled_from([3, 4])), label="game")
     living = game.living_seats()
     if len(living) < 3:
         return

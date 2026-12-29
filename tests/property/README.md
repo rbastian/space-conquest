@@ -22,6 +22,18 @@ A group writes only its own `test_<group>.py`. Nobody but the foundation edits
 `conftest.py`, `strategies.py` or `driver.py`; a group that needs another
 helper keeps it private inside its own file.
 
+## Seats (scon-dfw)
+
+Every property runs for 2, 3 and 4 seats. `strategies.new_games(seed, placement,
+num_players)` and `played_games(max_turns, kind, num_players)` take a strategy
+for the seat count (`None` means 2..4); `turn_orders(game)` and `turn_messages(game)`
+are keyed by `game.living_seats()`. `driver.step_turn(game, orders, messages=None)`
+mirrors `GameEnv.step`, and `canonical_state` also holds `num_players`,
+`eliminated`, `drawn_seats`, `eliminations_last_turn` and `message_log`.
+`strategies.SEATS` stays `("p1", "p2")` for the 2-player golden tests; other
+properties use `game.seats`. Star ids in "unknown star" orders are never on any
+map (a 26-star map uses every letter A-Z).
+
 ## Profiles
 
 `HYPOTHESIS_PROFILE` picks the profile; unset means `default`.

@@ -140,9 +140,7 @@ def _check_messages(game: Game, seat: str) -> None:
     it sent or received (a private message is invisible to everyone else)."""
     obs = build_observation(game, seat)
     last = [m for m in game.message_log if m.turn_sent == game.turn - 1]
-    expected_received = (
-        [m for m in last if seat in m.recipients] if game.is_alive(seat) else []
-    )
+    expected_received = [m for m in last if seat in m.recipients] if game.is_alive(seat) else []
     assert list(obs.messages_received) == expected_received
     assert list(obs.messages_sent) == [m for m in last if m.sender == seat]
     for m in (*obs.messages_received, *obs.messages_sent):
@@ -286,9 +284,7 @@ def _check_combat_reports(trace) -> None:
         # attacker or defender) in at least one duel this turn. Written here on
         # purpose (not player_participated_in_combat).
         fought_at = {
-            e["star_id"]
-            for e in game.combats_last_turn
-            if seat in (e["attacker"], e["defender"])
+            e["star_id"] for e in game.combats_last_turn if seat in (e["attacker"], e["defender"])
         }
         expected = [e for e in game.combats_last_turn if e["star_id"] in fought_at]
         assert build_observation(game, seat).combats_last_turn == expected, seat

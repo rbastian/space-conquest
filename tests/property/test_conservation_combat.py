@@ -36,9 +36,7 @@ class _Setup:
     planted: str  # id of the star holding the guaranteed odd-loser combat
 
 
-def _inject(
-    game: Game, star_id: str, ships: dict[str, int], npc: int, owner: str | None
-) -> None:
+def _inject(game: Game, star_id: str, ships: dict[str, int], npc: int, owner: str | None) -> None:
     star = next(s for s in game.stars if s.id == star_id)
     star.owner = owner
     star.npc_ships = npc
