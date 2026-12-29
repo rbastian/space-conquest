@@ -36,4 +36,7 @@ def collect_outgoing_messages(controller: object) -> list[OutgoingMessage]:
 
     Implemented by the engine piece. Never raises because the hook is missing.
     """
-    raise NotImplementedError("scon-dfw engine piece")
+    hook = getattr(controller, "pop_outgoing_messages", None)
+    if hook is None:
+        return []
+    return list(hook())

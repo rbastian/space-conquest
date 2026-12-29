@@ -98,7 +98,55 @@ def submit_messages(game: Game, sender: str, outgoing: Sequence[OutgoingMessage]
     human-readable error string per rejected message (empty list when all were
     accepted). Never raises for bad input; never touches RNG streams.
     """
-    raise NotImplementedError("scon-dfw engine piece")
+    seats = game.seats
+    errors: list[str] = []
+    if sender not in seats or not game.is_alive(sender):
+        return [f"{sender} cannot send messages (not a living seat)" for _ in outgoing]
+    sent_now = [m for m in game.message_log if m.sender == sender and m.turn_sent == game.turn]
+    has_broadcast = any(m.broadcast for m in sent_now)
+    taken = {r for m in sent_now for r in m.recipients}
+    first_broadcast = next((i for i, m in enumerate(outgoing) if m.to == BROADCAST), None)
+    for i, msg in enumerate(outgoing):
+        text = msg.text[:MAX_MESSAGE_CHARS]
+        if first_broadcast is not None and i != first_broadcast:
+            errors.append(f"Message to {msg.to} rejected: a broadcast is the only message per turn")
+            continue
+        if has_broadcast:
+            errors.append(f"Message to {msg.to} rejected: you already broadcast this turn")
+            continue
+        if not text.strip():
+            errors.append(f"Message to {msg.to} rejected: empty text")
+            continue
+        if msg.to == BROADCAST:
+            if sent_now:
+                errors.append("Broadcast rejected: you already sent a message this turn")
+                continue
+            recipients = tuple(seat for seat in game.living_seats() if seat != sender)
+            if not recipients:
+                errors.append("Broadcast rejected: nobody to receive it")
+                continue
+            broadcast = True
+        else:
+            if msg.to == sender:
+                errors.append("Message rejected: you cannot send a message to yourself")
+                continue
+            if msg.to not in seats:
+                errors.append(f"Message to {msg.to} rejected: not a seat in this game")
+                continue
+            if not game.is_alive(msg.to):
+                errors.append(f"Message to {msg.to} rejected: that seat is eliminated")
+                continue
+            if msg.to in taken:
+                errors.append(f"Message to {msg.to} rejected: one message per recipient per turn")
+                continue
+            recipients = (msg.to,)
+            broadcast = False
+        accepted = Message(sender, recipients, broadcast, text, game.turn)
+        game.message_log.append(accepted)
+        sent_now.append(accepted)
+        taken.update(recipients)
+        has_broadcast = has_broadcast or broadcast
+    return errors
 
 
 def messages_delivered(game: Game, seat: str) -> list[Message]:
@@ -107,12 +155,14 @@ def messages_delivered(game: Game, seat: str) -> list[Message]:
     Those with ``turn_sent == game.turn - 1`` and ``seat in recipients``, in log
     order. Empty for an eliminated seat.
     """
-    raise NotImplementedError("scon-dfw engine piece")
+    if not game.is_alive(seat):
+        return []
+    return [m for m in game.message_log if m.turn_sent == game.turn - 1 and seat in m.recipients]
 
 
 def messages_sent_last_turn(game: Game, seat: str) -> list[Message]:
     """Messages ``seat`` sent last turn (``turn_sent == game.turn - 1``), in log order."""
-    raise NotImplementedError("scon-dfw engine piece")
+    return [m for m in game.message_log if m.turn_sent == game.turn - 1 and m.sender == seat]
 
 
 def message_to_dict(message: Message) -> dict[str, Any]:
@@ -121,9 +171,21 @@ def message_to_dict(message: Message) -> dict[str, Any]:
     Exactly the keys ``sender`` (str), ``recipients`` (list[str]), ``broadcast``
     (bool), ``text`` (str), ``turn_sent`` (int).
     """
-    raise NotImplementedError("scon-dfw engine piece")
+    return {
+        "sender": message.sender,
+        "recipients": list(message.recipients),
+        "broadcast": message.broadcast,
+        "text": message.text,
+        "turn_sent": message.turn_sent,
+    }
 
 
 def message_from_dict(data: dict[str, Any]) -> Message:
     """Inverse of ``message_to_dict``."""
-    raise NotImplementedError("scon-dfw engine piece")
+    return Message(
+        sender=data["sender"],
+        recipients=tuple(data["recipients"]),
+        broadcast=bool(data["broadcast"]),
+        text=data["text"],
+        turn_sent=int(data["turn_sent"]),
+    )

@@ -16,8 +16,8 @@ Game model changes the engine piece makes (``src/models/game.py``):
 * ``Game.seat_rng`` holds one stream per seat. p1 and p2 keep today's seeds
   exactly (``2 * seed_id + 1`` and ``2 * seed_id + 2``). p3 and p4 streams are
   deterministic per game seed and must not equal any game's p1/p2 stream seed;
-  e.g. ``GameRNG(-(4 * seed_id + N))`` for N in (3, 4) (negative ints are never
-  produced by today's encoding, which yields only positive seeds).
+  built as ``GameRNG(f"seat:{seat}:{seed_id}")``. (Negative int seeds would not
+  work: ``random.Random`` seeds with ``abs(int)``, so they repeat positive ones.)
 * ``Game.eliminated: dict[str, int]``: seat -> turn number (``game.turn`` during
   the combat phase that captured its home). Empty when nobody fell. Saved;
   absent in old saves -> ``{}``.
@@ -37,15 +37,18 @@ Game model changes the engine piece makes (``src/models/game.py``):
 
 from __future__ import annotations
 
+from ..models.seat_ids import SEAT_IDS as _SEAT_IDS
+
 # Seat ids in seat order. Seat order breaks every tie (combat, listing, display).
-SEAT_IDS: tuple[str, ...] = ("p1", "p2", "p3", "p4")
+SEAT_IDS: tuple[str, ...] = _SEAT_IDS
 MIN_PLAYERS = 2
 MAX_PLAYERS = 4
 
 
 def seat_ids(num_players: int) -> tuple[str, ...]:
     """The first ``num_players`` seats, e.g. 3 -> ("p1", "p2", "p3"). ValueError outside 2..4."""
-    raise NotImplementedError("scon-dfw engine piece")
+    _check(num_players)
+    return SEAT_IDS[:num_players]
 
 
 def board_size(num_players: int) -> tuple[int, int, int]:
@@ -53,4 +56,12 @@ def board_size(num_players: int) -> tuple[int, int, int]:
 
     ValueError outside 2..4.
     """
-    raise NotImplementedError("scon-dfw engine piece")
+    _check(num_players)
+    return (12, 10, 18) if num_players == 2 else (14, 12, 26)
+
+
+def _check(num_players: int) -> None:
+    if not (MIN_PLAYERS <= num_players <= MAX_PLAYERS):
+        raise ValueError(
+            f"Invalid num_players: {num_players} (must be {MIN_PLAYERS}-{MAX_PLAYERS})"
+        )

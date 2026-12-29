@@ -6,6 +6,12 @@ import copy
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from ..engine.diplomacy import (
+    Message,
+    message_to_dict,
+    messages_delivered,
+    messages_sent_last_turn,
+)
 from ..models.game import Game
 from ..models.star import Star
 from ..utils.naming import player_display_names
@@ -24,6 +30,9 @@ class ObservedStar:
     base_ru: int | None
     ships: int | None
     is_home: bool
+    # Owner's seat id when owner is "me" or "opponent", else None. Left out of
+    # equality and of 2-player observation_to_dict, so 2-player views are unchanged.
+    owner_seat: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -54,6 +63,12 @@ class PlayerObservation:
     order_errors: list[str]
     home_placement: str = "corners"
     display_names: dict[str, str] = field(default_factory=dict)
+    num_players: int = 2
+    seats: tuple[str, ...] = ("p1", "p2")
+    eliminated: dict[str, int] = field(default_factory=dict)
+    eliminations_last_turn: list[dict[str, Any]] = field(default_factory=list)
+    messages_received: tuple[Message, ...] = ()
+    messages_sent: tuple[Message, ...] = ()
 
 
 def _observe_star(
@@ -75,6 +90,7 @@ def _observe_star(
             base_ru=star.base_ru,
             ships=star.stationed_ships.get(player_id, 0),
             is_home=(star.id == player_home_star),
+            owner_seat=player_id,
         )
 
     if star.id in visited_stars:
@@ -95,6 +111,7 @@ def _observe_star(
             base_ru=star.base_ru,
             ships=None,
             is_home=(star.id in all_home_stars),
+            owner_seat=star.owner,
         )
 
     return ObservedStar(
@@ -146,10 +163,16 @@ def build_observation(game: Game, player_id: str) -> PlayerObservation:
         if fleet.owner == player_id
     )
 
+    # A seat sees every duel at a star where it fought at least one duel this turn.
+    fought_at = {
+        combat.get("star_id")
+        for combat in game.combats_last_turn
+        if player_participated_in_combat(combat, player_id)
+    }
     combats = [
         copy.deepcopy(combat)
         for combat in game.combats_last_turn
-        if player_participated_in_combat(combat, player_id)
+        if combat.get("star_id") in fought_at
     ]
 
     rebellions = [
@@ -179,13 +202,24 @@ def build_observation(game: Game, player_id: str) -> PlayerObservation:
         hyperspace_losses_last_turn=hyperspace_losses,
         order_errors=order_errors,
         display_names=player_display_names(game.controller_specs, game.seed),
+        num_players=game.num_players,
+        seats=game.seats,
+        eliminated=dict(game.eliminated),
+        eliminations_last_turn=copy.deepcopy(game.eliminations_last_turn),
+        messages_received=tuple(messages_delivered(game, player_id)),
+        messages_sent=tuple(messages_sent_last_turn(game, player_id)),
     )
 
 
 def identity_line(obs: PlayerObservation) -> str:
-    """Return a prompt sentence naming the observing seat and its opponent ("" if unnamed)."""
+    """Return a prompt sentence naming the observing seat and its opponents ("" if unnamed)."""
     if not obs.display_names:
         return ""
+    if obs.num_players >= 3:
+        others = ", ".join(
+            obs.display_names[seat] for seat in obs.seats if seat != obs.player_id
+        )
+        return f"You are {obs.display_names[obs.player_id]}. Your opponents are {others}."
     opponent = "p2" if obs.player_id == "p1" else "p1"
     return (
         f"You are {obs.display_names[obs.player_id]}. "
@@ -211,4 +245,19 @@ def observation_to_dict(obs: PlayerObservation) -> dict[str, Any]:
     # Present only when the observation carries names, so unnamed observations serialize as before.
     if obs.display_names:
         data["display_names"] = dict(obs.display_names)
+    # Seat fields only for 3-4 seats, so 2-player observations serialize as before.
+    if obs.num_players >= 3:
+        data.update(
+            {
+                "num_players": obs.num_players,
+                "seats": list(obs.seats),
+                "eliminated": dict(obs.eliminated),
+                "eliminations_last_turn": copy.deepcopy(obs.eliminations_last_turn),
+                "messages_received": [message_to_dict(m) for m in obs.messages_received],
+                "messages_sent": [message_to_dict(m) for m in obs.messages_sent],
+            }
+        )
+    else:
+        for star in data["stars"]:
+            del star["owner_seat"]
     return data

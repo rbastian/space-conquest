@@ -47,4 +47,26 @@ def game_outcome(game: Game, max_turns: int | None = None) -> Outcome:
     ``max_turns`` steps). With ``max_turns=None`` an unfinished game is
     "ongoing" for living seats. Pure: does not modify ``game``.
     """
-    raise NotImplementedError("scon-dfw engine piece")
+    eliminated = dict(game.eliminated)
+    living = game.living_seats()
+    winner: str | None = None
+    draw: tuple[str, ...] = ()
+    truncated = False
+    if game.winner == "draw":
+        draw = tuple(game.drawn_seats)
+    elif game.winner is not None:
+        winner = game.winner
+    elif max_turns is not None and game.turn > max_turns:
+        draw, truncated = living, True
+
+    def result(seat: str) -> SeatResult:
+        if seat == winner:
+            return "win"
+        if seat in draw:
+            return "draw"
+        if game.winner is None and not truncated and seat in living:
+            return "ongoing"
+        return "loss"
+
+    results = {seat: result(seat) for seat in game.seats}
+    return Outcome(winner, draw, eliminated, truncated, results)

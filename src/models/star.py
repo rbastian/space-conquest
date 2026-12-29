@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .seat_ids import SEAT_IDS
+
 
 class Quadrant(Enum):
     """Map quadrant enumeration."""
@@ -24,8 +26,8 @@ class Star:
 
     id: str  # Unique identifier (e.g., "A", "B", "C")
     name: str  # Human-readable name (generated from seed)
-    x: int  # X coordinate (0-11)
-    y: int  # Y coordinate (0-9)
+    x: int  # X coordinate (0-11; 0-13 on the 14x12 board)
+    y: int  # Y coordinate (0-9; 0-11 on the 14x12 board)
     base_ru: int  # Resource units (1-4)
     owner: str | None  # "p1", "p2", or None (NPC)
     npc_ships: int  # NPC defender count (initialized to base_ru for NPC stars)
@@ -34,14 +36,14 @@ class Star:
 
     def __post_init__(self):
         """Validate star data after initialization."""
-        if not (0 <= self.x < 12):
-            raise ValueError(f"Invalid x coordinate: {self.x} (must be 0-11)")
-        if not (0 <= self.y < 10):
-            raise ValueError(f"Invalid y coordinate: {self.y} (must be 0-9)")
+        if not (0 <= self.x < 14):
+            raise ValueError(f"Invalid x coordinate: {self.x} (must be 0-13)")
+        if not (0 <= self.y < 12):
+            raise ValueError(f"Invalid y coordinate: {self.y} (must be 0-11)")
         if not (1 <= self.base_ru <= 4):
             raise ValueError(f"Invalid base_ru: {self.base_ru} (must be 1-4)")
-        if self.owner not in (None, "p1", "p2"):
-            raise ValueError(f"Invalid owner: {self.owner} (must be None, 'p1', or 'p2')")
+        if self.owner is not None and self.owner not in SEAT_IDS:
+            raise ValueError(f"Invalid owner: {self.owner} (must be None or one of 'p1'..'p4')")
         if self.npc_ships < 0:
             raise ValueError(f"Invalid npc_ships: {self.npc_ships} (must be >= 0)")
 
