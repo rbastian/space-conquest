@@ -114,7 +114,8 @@ def test_over_commitment_rejects_whole_set(data: st.DataObject) -> None:
     spare = {sid: n for sid, n in _stationed(game, seat).items() if sid != origin and n > 0}
     for sid, n in sorted(spare.items()):
         if data.draw(st.booleans()):
-            orders.append(Order(sid, data.draw(st.sampled_from(star_ids)), n))
+            destinations = [s.id for s in game.stars if s.id != sid]
+            orders.append(Order(sid, data.draw(st.sampled_from(destinations)), n))
     orders = _insert(data, orders[:2], orders[2:])
     other_orders = data.draw(valid_orders(game, other))
 
