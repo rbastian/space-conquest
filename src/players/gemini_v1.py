@@ -24,6 +24,7 @@ from .llm_v1_common import (
     FINALIZE_NUDGE,
     FatalProviderError,
     FinalizedTurn,
+    OutgoingMessage,
     Plan,
     TurnMemory,
     TurnTelemetry,
@@ -81,24 +82,8 @@ class GeminiV1Player:
                 raise ValueError("GEMINI_API_KEY must be set and non-empty.")
             client = genai.Client(api_key=api_key, vertexai=False)
         self._client = client
-        self._config = types.GenerateContentConfig(
-            # Override GOOGLE_GEMINI_BASE_URL so the key stays on the Developer API.
-            http_options=types.HttpOptions(
-                base_url="https://generativelanguage.googleapis.com/",
-                timeout=DEFAULT_REQUEST_TIMEOUT_MS,
-                retry_options=types.HttpRetryOptions(
-                    attempts=DEFAULT_RETRY_ATTEMPTS,
-                    http_status_codes=list(RETRYABLE_HTTP_STATUS_CODES),
-                ),
-            ),
-            system_instruction=build_system_prompt(self.lessons, memory=memory),
-            tools=[
-                types.Tool(function_declarations=[to_gemini_tool(s) for s in tool_specs(memory)])
-            ],
-            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-        )
-        if thoughts:
-            self._config.thinking_config = types.ThinkingConfig(include_thoughts=True)
+        self._config = self._config_for(2)
+        self._outbox: list[OutgoingMessage] = []
         self._usage = {
             "calls": 0,
             "errors": 0,
@@ -109,9 +94,42 @@ class GeminiV1Player:
         }
         self._turn = TurnTelemetry(self.usage_stats())
 
+    def _config_for(self, num_players: int) -> types.GenerateContentConfig:
+        config = types.GenerateContentConfig(
+            # Override GOOGLE_GEMINI_BASE_URL so the key stays on the Developer API.
+            http_options=types.HttpOptions(
+                base_url="https://generativelanguage.googleapis.com/",
+                timeout=DEFAULT_REQUEST_TIMEOUT_MS,
+                retry_options=types.HttpRetryOptions(
+                    attempts=DEFAULT_RETRY_ATTEMPTS,
+                    http_status_codes=list(RETRYABLE_HTTP_STATUS_CODES),
+                ),
+            ),
+            system_instruction=build_system_prompt(
+                self.lessons, memory=self.memory, num_players=num_players
+            ),
+            tools=[
+                types.Tool(
+                    function_declarations=[
+                        to_gemini_tool(s) for s in tool_specs(self.memory, num_players >= 3)
+                    ]
+                )
+            ],
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        )
+        if self.thoughts:
+            config.thinking_config = types.ThinkingConfig(include_thoughts=True)
+        return config
+
+    def pop_outgoing_messages(self) -> list[OutgoingMessage]:
+        """Return the messages sent through send_message since the last call."""
+        messages, self._outbox = self._outbox, []
+        return messages
+
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         self.plan = Plan()
         self._memory = TurnMemory() if self.memory else None
+        self._outbox = []
 
     def close(self) -> None:
         close = getattr(self._client, "close", None)
@@ -139,6 +157,8 @@ class GeminiV1Player:
 
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         self._turn = TurnTelemetry(self.usage_stats())
+        self._outbox = []
+        self._config = self._config_for(obs.num_players)
         try:
             self.plan = prune_expired_intents(self.plan, obs.turn)
             try:
@@ -201,7 +221,12 @@ class GeminiV1Player:
                 if not call.name or not isinstance(call.args, dict):
                     raise ValueError("Invalid Gemini function call")
                 result = run_tool(
-                    obs, call.name, call.args, is_last_round=last, memory=self._memory
+                    obs,
+                    call.name,
+                    call.args,
+                    is_last_round=last,
+                    memory=self._memory,
+                    outbox=self._outbox,
                 )
                 if isinstance(result, FinalizedTurn):
                     if result.orders is None:
