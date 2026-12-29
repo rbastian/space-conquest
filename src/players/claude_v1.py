@@ -22,6 +22,7 @@ from .llm_v1_common import (
     TOOL_SPECS,
     FatalProviderError,
     FinalizedTurn,
+    OutgoingMessage,
     Plan,
     TurnMemory,
     TurnTelemetry,
@@ -103,11 +104,9 @@ class ClaudeV1Player:
         self.max_tool_rounds: int = max_tool_rounds
         self.plan: Plan = Plan()
         self.lessons: list[str] | None = None if lessons is None else list(lessons)
-        self._tools = [to_anthropic_tool(spec) for spec in tool_specs(memory)]
-        self._tools[-1]["cache_control"] = {"type": "ephemeral"}
-        self._system_blocks: list[dict[str, Any]] = [
-            {**SYSTEM_BLOCKS[0], "text": build_system_prompt(self.lessons, memory=memory)}
-        ]
+        self._tools = self._tools_for(2)
+        self._system_blocks = self._system_for(2)
+        self._outbox: list[OutgoingMessage] = []
 
         if client is None:
             api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
@@ -128,11 +127,26 @@ class ClaudeV1Player:
         self._output_tokens: int = 0
         self._turn = TurnTelemetry(self.usage_stats())
 
+    def _tools_for(self, num_players: int) -> list[dict[str, Any]]:
+        tools = [to_anthropic_tool(spec) for spec in tool_specs(self.memory, num_players >= 3)]
+        tools[-1]["cache_control"] = {"type": "ephemeral"}
+        return tools
+
+    def _system_for(self, num_players: int) -> list[dict[str, Any]]:
+        text = build_system_prompt(self.lessons, memory=self.memory, num_players=num_players)
+        return [{**SYSTEM_BLOCKS[0], "text": text}]
+
+    def pop_outgoing_messages(self) -> list[OutgoingMessage]:
+        """Return the messages sent through send_message since the last call."""
+        messages, self._outbox = self._outbox, []
+        return messages
+
     def reset(self, player_id: str | None = None, seed: int | None = None) -> None:
         """Clear the Plan and rolling memory for a fresh match."""
         _ = (player_id, seed)
         self.plan = Plan()
         self._memory = TurnMemory() if self.memory else None
+        self._outbox = []
 
     def usage_stats(self) -> dict[str, int]:
         """Return cumulative API call, error, and token telemetry across all tool rounds."""
@@ -167,6 +181,13 @@ class ClaudeV1Player:
     def get_orders(self, obs: PlayerObservation) -> list[Order]:
         """Execute up to `max_tool_rounds` of tactical tool use and return legal turn orders."""
         self._turn = TurnTelemetry(self.usage_stats())
+        self._outbox = []
+        if obs.num_players >= 3:
+            self._tools = self._tools_for(obs.num_players)
+            self._system_blocks = self._system_for(obs.num_players)
+        else:
+            self._tools = self._tools_for(2)
+            self._system_blocks = self._system_for(2)
         try:
             self.plan = prune_expired_intents(self.plan, obs.turn)
             try:
@@ -267,7 +288,12 @@ class ClaudeV1Player:
                 payload = _block_attr(block, "input")
 
                 result = run_tool(
-                    obs, tool_name, payload, is_last_round=is_last_round, memory=self._memory
+                    obs,
+                    tool_name,
+                    payload,
+                    is_last_round=is_last_round,
+                    memory=self._memory,
+                    outbox=self._outbox,
                 )
                 if isinstance(result, FinalizedTurn):
                     if result.orders is None:
