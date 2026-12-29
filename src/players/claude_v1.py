@@ -18,6 +18,7 @@ from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
     FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
+    FINALIZE_TURN_SPEC,
     SYSTEM_PROMPT,
     TOOL_SPECS,
     FatalProviderError,
@@ -282,6 +283,9 @@ class ClaudeV1Player:
                 return []
 
             tool_results: list[dict[str, Any]] = []
+            tool_blocks.sort(
+                key=lambda block: _block_attr(block, "name") == FINALIZE_TURN_SPEC.name
+            )
             for block in tool_blocks:
                 tool_id = str(_block_attr(block, "id", ""))
                 tool_name = _block_attr(block, "name")

@@ -20,6 +20,7 @@ from .llm_v1_common import (
     DEFAULT_TOOL_ROUNDS,
     FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
+    FINALIZE_TURN_SPEC,
     FatalProviderError,
     FinalizedTurn,
     OutgoingMessage,
@@ -205,9 +206,8 @@ class OpenAIV1Player:
             # The response ID retains reasoning and all calls. Send only new inputs.
             previous_id = response.id
             inputs = []
-            for item in response.output:
-                if item.type != "function_call":
-                    continue
+            calls = (item for item in response.output if item.type == "function_call")
+            for item in sorted(calls, key=lambda call: call.name == FINALIZE_TURN_SPEC.name):
                 if not item.call_id or not item.name or item.status not in (None, "completed"):
                     raise ValueError("Invalid function call")
                 payload = json.loads(item.arguments)
