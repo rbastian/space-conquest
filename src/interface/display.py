@@ -984,12 +984,29 @@ class DisplayManager:
         else:
             return f"(They lost {winner_losses} {ship_word})"
 
+    def _format_multiplayer_duel(self, event: "CombatEvent", game: Game) -> str:
+        """Report both sides of a duel, including those the observer sat out."""
+        names = self.seat_names(game)
+        attacker = f"{names[event.attacker]} ({event.attacker_ships} ships)"
+        defender_name = "the NPC garrison" if event.defender == "npc" else names[event.defender]
+        defender = f"{defender_name} ({event.defender_ships} ships)"
+        if event.winner == "attacker":
+            result = f"{attacker} defeated {defender}; {event.attacker.upper()} lost {event.attacker_losses}."
+        elif event.winner == "defender":
+            result = f"{defender} defeated {attacker}; {event.defender.upper()} lost {event.defender_losses}."
+        else:
+            result = f"{attacker} and {defender} destroyed each other."
+
+        if event.control_after is not None:
+            result += f" {names[event.control_after]} now controls {event.star_id}!"
+        return f"{REPORT_EMOJIS['combat']} At {event.star_name}, {result}"
+
     def _format_combat_narrative(
         self, event: "CombatEvent", observing_player: str, game: Game
     ) -> str:
         """Generate narrative combat report for human display.
 
-        Implements 8 scenario templates according to combat_report_display_spec.md:
+        Two-seat games retain the 8 scenario templates according to combat_report_display_spec.md:
         1. Attacker wins & takes control (player attacking)
         2. Attacker wins & takes control (opponent attacking)
         3. Defender repels attacker (player defending)
@@ -1001,12 +1018,15 @@ class DisplayManager:
 
         Args:
             event: Combat event to format
-            observing_player: Player ID viewing the report ("p1" or "p2")
-            game: Game state for opponent name resolution
+            observing_player: Seat viewing the report
+            game: Game state for seat name resolution
 
         Returns:
             Formatted narrative string with emoji prefix
         """
+        if game.num_players > 2:
+            return self._format_multiplayer_duel(event, game)
+
         emoji = REPORT_EMOJIS["combat"]
         star_display = f"{event.star_id} ({event.star_name})"
 

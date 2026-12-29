@@ -48,7 +48,7 @@ class CombatEvent:
         attacker_losses: Attacker casualties
         defender_losses: Defender casualties
         control_before: Star owner before this duel (seat id, or None for NPC/uncontrolled)
-        control_after: Star owner after this duel (seat id or None)
+        control_after: Star owner after combat (None while contested in 3-4 seat games)
         simultaneous: PvP duel at a star nobody controlled before the duel
         arriving_fleets: List of (owner, origin, distance) for fleets that arrived this turn
     """
@@ -164,7 +164,14 @@ def process_combat(game: Game) -> tuple[Game, list[CombatEvent]]:
     """
     combat_events: list[CombatEvent] = []
     for star in game.stars:
-        combat_events.extend(_resolve_star_combat(game, star))
+        events = _resolve_star_combat(game, star)
+        if game.num_players > 2 and events:
+            # A duel winner can still face another fleet or the NPC garrison.
+            # After a tie, a remaining seat may take the star without a duel.
+            for event in events[:-1]:
+                event.control_after = None
+            events[-1].control_after = star.owner
+        combat_events.extend(events)
     return game, combat_events
 
 
@@ -245,7 +252,7 @@ def _resolve_npc_combat(game: Game, star: Star) -> CombatEvent | None:
         return None
     outcome = resolve_star_battle("npc", star.npc_ships, present, game.seats)
     duel = outcome.duels[-1]
-    control_before = star.owner
+    control_before = star.owner if game.num_players == 2 else None
 
     for seat in game.seats:
         star.stationed_ships[seat] = 0
