@@ -586,6 +586,7 @@ def test_criterion_7_the_arena_prints_the_usage_line(monkeypatch, capsys):
     (line,) = [row for row in capsys.readouterr().out.splitlines() if row.startswith("Usage A:")]
     found = dict(re.findall(r"(\w+)=(\d+)", line))
     assert {key: int(value) for key, value in found.items()} == {
+        "truncated": 0,
         "calls": calls,
         "errors": 0,
         "input_tokens": 100 * calls,
