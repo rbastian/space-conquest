@@ -9,6 +9,7 @@ from ..engine.diplomacy import OutgoingMessage, messages_delivered
 from ..engine.movement import HyperspaceLoss
 from ..models.game import Game
 from ..models.order import Order
+from ..utils.naming import TITLE_SUGGESTIONS
 from .command_parser import CommandParser, ErrorType, OrderParseError
 from .display import DisplayManager
 from .renderer import MapRenderer
@@ -44,14 +45,22 @@ class HumanPlayer:
         Prints the title suggestions, then ``Title [Commander]: `` and ``Name: ``.
         Returns the two raw answers (("", "") for Enter twice; EOF counts as "").
         """
-        raise NotImplementedError("scon-hb2 prompts")
+        print("Title suggestions: " + ", ".join(TITLE_SUGGESTIONS))
+        return (self._ask("Title [Commander]: "), self._ask("Name: "))
+
+    @staticmethod
+    def _ask(prompt: str) -> str:
+        try:
+            return input(prompt)
+        except EOFError:
+            return ""
 
     def show_received_messages(self, game: Game) -> None:
         """Print the messages other seats sent to this seat last turn."""
         for message in messages_delivered(game, self.player_id):
             names = self.display.seat_names(game)
             kind = "to all" if message.broadcast else "to you"
-            print(f'📨 {names[message.sender]} ({message.sender}) {kind}: "{message.text}"')
+            print(f'📨 {names[message.sender]} {kind}: "{message.text}"')
 
     def _format_error_message(self, error_type: ErrorType, message: str) -> str:
         """Format error message with emoji and optional help.

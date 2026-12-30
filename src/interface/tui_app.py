@@ -23,6 +23,7 @@ from ..models.game import Game
 from ..models.order import Order
 from ..utils.constants import calculate_hyperspace_cumulative_risk
 from ..utils.distance import chebyshev_distance
+from ..utils.naming import TITLE_SUGGESTIONS
 from .command_parser import CommandParser, ErrorType, OrderParseError
 from .display import DisplayManager
 from .renderer import SEAT_MARKS, MapRenderer, board_dimensions
@@ -149,7 +150,7 @@ class TerminalPanel(RichLog):
         """
         display = DisplayManager()
         narrative = display._format_combat_narrative(event, player_id, game)
-        self.write(narrative)
+        self.write(escape(narrative))
         self.write("")
 
     def add_hyperspace_loss(self, loss, game) -> None:
@@ -161,7 +162,7 @@ class TerminalPanel(RichLog):
         """
         display = DisplayManager()
         owner_name = display._get_display_name(loss.owner, game)
-        message = f"[yellow]Fleet lost in hyperspace: {loss.ships} ships ({owner_name}) from {loss.origin} to {loss.dest}[/yellow]"
+        message = f"[yellow]Fleet lost in hyperspace: {loss.ships} ships ({escape(owner_name)}) from {loss.origin} to {loss.dest}[/yellow]"
         self.write(message)
         self.write("")
 
@@ -308,6 +309,7 @@ class SpaceConquestTUI(App):
         self.humans = {player_id}
         self.spectating = False
         self.accepting_orders = False
+        self.identity_prompt = False
         self.finished = False
         self.opponent = ""
         self.thinking_since = 0.0
@@ -383,6 +385,22 @@ class SpaceConquestTUI(App):
         else:
             self.begin_turn(self.game, self.player_id)
 
+    def begin_identity_prompt(self, seat: str, prompt: str, suggestions: bool) -> None:
+        """Ask one identity question for ``seat``; an empty Enter is an answer."""
+        terminal = self.terminal_panel
+        self.player_id = seat
+        self.thinking.display = False
+        self.query_one("#input_row").display = True
+        self.query_one("#prompt_label", Static).update(f"{seat}> ")
+        if suggestions:
+            terminal.show_info(escape(f"Seat {seat.upper()}: choose your title and name."))
+            terminal.show_info("Title suggestions:")
+            for title in TITLE_SUGGESTIONS:
+                terminal.show_info(escape(f"  {title}"))
+        terminal.show_info(escape(prompt))
+        self.identity_prompt = True
+        self.set_focus_to_input()
+
     def begin_turn(self, game: Game, player_id: str) -> None:
         """Open the command line for this seat, clearing the other seat's history."""
         self.thinking.display = False
@@ -397,8 +415,8 @@ class SpaceConquestTUI(App):
         self.accepting_orders = True
         terminal = self.terminal_panel
         seat_name = self.display_manager._get_display_name(player_id, game)
-        terminal.show_info(f"[bold cyan]Turn {game.turn} - {seat_name}[/bold cyan]")
-        terminal.show_info(escape(self.display_manager.format_matchup(game)))
+        terminal.show_info(f"[bold cyan]Turn {game.turn} - {escape(seat_name)}[/bold cyan]")
+        self._show_matchup(terminal, game)
         terminal.write("")
         self.show_eliminations()
         self.messages.clear()
@@ -407,9 +425,7 @@ class SpaceConquestTUI(App):
         for message in obs.messages_received:
             kind = "to all" if message.broadcast else "to you"
             terminal.show_info(
-                escape(
-                    f'Message from {names[message.sender]} ({message.sender}) {kind}: "{message.text}"'
-                )
+                escape(f'Message from {names[message.sender]} {kind}: "{message.text}"')
             )
         for event in obs.combats_last_turn:
             terminal.add_combat_report(SimpleNamespace(**event), game, player_id)
@@ -422,6 +438,23 @@ class SpaceConquestTUI(App):
         terminal.show_info("Type 'help' for commands or start issuing orders")
         terminal.write("")
         self.set_focus_to_input()
+
+    def _show_matchup(self, terminal: TerminalPanel, game: Game) -> None:
+        """Write "A vs B vs C", breaking lines only between labels, never inside one."""
+        width = max(terminal.size.width, 78) - 2
+        labels = [self.display_manager._get_display_name(seat, game) for seat in game.seats]
+        lines: list[str] = []
+        current = ""
+        for label in reversed(labels):
+            if current and len(label) + 4 + len(current) > width:
+                lines.append(current)
+                current = label
+            else:
+                current = f"{label} vs {current}" if current else label
+        lines.append(current)
+        lines.reverse()
+        for i, line in enumerate(lines):
+            terminal.show_info(escape(line + (" vs" if i < len(lines) - 1 else "")))
 
     def show_eliminations(self) -> None:
         notices = self.display_manager.elimination_notices(self.game, self.humans)
@@ -557,6 +590,13 @@ class SpaceConquestTUI(App):
         Args:
             event: Input submission event
         """
+        if self.identity_prompt and self.session:
+            self.identity_prompt = False
+            event.input.value = ""
+            self.terminal_panel.show_command(event.value)
+            self.session.answers.put(event.value)
+            return
+
         command = event.value.strip()
         event.input.value = ""  # Clear input
 
@@ -873,7 +913,7 @@ class SpaceConquestTUI(App):
         player = self.game.players[self.player_id]
 
         seat_name = self.display_manager._get_display_name(player.id, self.game)
-        terminal.show_info(f"[bold]{seat_name} status (turn {self.game.turn})[/bold]")
+        terminal.show_info(f"[bold]{escape(seat_name)} status (turn {self.game.turn})[/bold]")
         terminal.write("")
 
         # Calculate totals

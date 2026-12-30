@@ -27,6 +27,7 @@ class TUISession:
         self.play = play
         self.outgoing: dict[str, list[OutgoingMessage]] = {}
         self.replies: SimpleQueue[list[Order] | BaseException | None] = SimpleQueue()
+        self.answers: SimpleQueue[str | None] = SimpleQueue()
         self.worker = Thread(target=self._play, name="game-loop")
         self.error: BaseException | None = None
 
@@ -37,6 +38,7 @@ class TUISession:
             # Wake the game thread even if Textual shut down unexpectedly. Finish
             # all game and log writes before the orchestrator closes resources.
             self.replies.put(None)
+            self.answers.put(None)
             if self.worker.ident is not None:
                 self.worker.join()
         if self.error is not None:
@@ -71,7 +73,16 @@ class TUISession:
         shows the suggestions and ``Title [Commander]:``, then ``Name:``; an empty Enter
         is an answer. Returns the two raw answers. Quitting raises KeyboardInterrupt.
         """
-        raise NotImplementedError("scon-hb2 prompts")
+        title = self._prompt_identity(seat, "Title [Commander]:", suggestions=True)
+        name = self._prompt_identity(seat, "Name:")
+        return title, name
+
+    def _prompt_identity(self, seat: str, prompt: str, suggestions: bool = False) -> str:
+        self.app.call_later(self.app.begin_identity_prompt, seat, prompt, suggestions)
+        reply = self.answers.get()
+        if reply is None:
+            raise KeyboardInterrupt
+        return reply
 
     def spectate(self, game: Game, report: str) -> None:
         self.app.call_later(self.app.show_spectator_turn, deepcopy(game), report)
