@@ -96,6 +96,7 @@ def test_game_end_reports_the_home_star_battle(monkeypatch, capsys):
         game_cli.ControllerAdapter("p2", Passive()),
         use_tui=True,
         controller_specs={"p1": "human", "p2": "stub"},
+        name_presets={"p1": "Commander"},  # as after Enter at both name prompts (scon-hb2)
     )
     final = runner.run()
 

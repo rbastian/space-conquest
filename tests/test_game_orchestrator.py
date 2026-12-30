@@ -127,6 +127,10 @@ def test_display_methods_called_after_turn_execution(monkeypatch):
     mock_p2 = Mock()
     mock_p2.get_orders = Mock(return_value=[])
 
+    # Both humans press Enter at the pre-game title and name prompts (scon-hb2)
+    mock_p1.ask_identity = Mock(return_value=("", ""))
+    mock_p2.ask_identity = Mock(return_value=("", ""))
+
     # Create orchestrator with use_tui=True to skip welcome message/input
     orchestrator = GameOrchestrator(game, mock_p1, mock_p2, use_tui=True)
 

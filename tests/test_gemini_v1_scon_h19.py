@@ -730,8 +730,14 @@ def test_criterion_8_the_arena_prints_the_usage_line(monkeypatch, capsys):
 
     class Endless(FakeGemini):
         def generate_content(self, **kwargs: Any) -> Any:
+            first = not self.requests  # the pre-game choose_identity request (scon-hb2)
             self.requests.append(kwargs)
-            return finalize(tokens=usage(100, 10, cached=40, thoughts=5))
+            tokens = usage(100, 10, cached=40, thoughts=5)
+            if first:
+                return reply(
+                    call("choose_identity", {"title": "Emperor", "name": "Vale"}), tokens=tokens
+                )
+            return finalize(tokens=tokens)
 
     def build(*_args: Any, **_kwargs: Any) -> FakeGemini:
         clients.append(Endless())
