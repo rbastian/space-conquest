@@ -17,18 +17,22 @@ from ..env.observation import PlayerObservation
 from ..learn.lessons import lessons_hash
 from ..models.order import Order
 from .llm_v1_common import (
+    CHOOSE_IDENTITY_SPEC,
     DEFAULT_TOOL_ROUNDS,
     FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
     FINALIZE_TURN_SPEC,
+    IDENTITY_SYSTEM_TEXT,
     FatalProviderError,
     FinalizedTurn,
     OutgoingMessage,
     Plan,
     TurnMemory,
     TurnTelemetry,
+    build_identity_prompt,
     build_system_prompt,
     build_user_message,
+    parse_identity_payload,
     prune_expired_intents,
     run_tool,
     to_openai_tool,
@@ -123,7 +127,40 @@ class OpenAIV1Player:
         Returns the raw (title, name) answer, or None on any failure; never raises.
         Counts in usage_stats(); last_turn_meta() then describes this call alone.
         """
-        raise NotImplementedError("scon-hb2 llm")
+        self._turn = TurnTelemetry(self.usage_stats())
+        self._usage["calls"] += 1
+        try:
+            try:
+                tool = cast(
+                    FunctionToolParam, {**to_openai_tool(CHOOSE_IDENTITY_SPEC), "strict": False}
+                )
+                with self._turn.time_call():
+                    response: Response = self._client.responses.create(
+                        model=self.model,
+                        instructions=IDENTITY_SYSTEM_TEXT,
+                        tools=[tool],
+                        tool_choice={"type": "function", "name": CHOOSE_IDENTITY_SPEC.name},
+                        input=[
+                            {"role": "user", "content": build_identity_prompt(seat, num_players)}
+                        ],
+                    )
+                self._record_usage(response.usage)
+                self._turn.record_tokens(self.usage_stats())
+                pick = None
+                for item in response.output or []:
+                    if item.type != "function_call" or not item.name:
+                        continue
+                    self._turn.tools[item.name] += 1
+                    if pick is None and item.name == CHOOSE_IDENTITY_SPEC.name:
+                        pick = parse_identity_payload(json.loads(item.arguments))
+            except Exception as exc:
+                logger.warning("choose_identity failed for %s: %s", seat, exc)
+                pick = None
+            if pick is None:
+                self._usage["errors"] += 1
+            return pick
+        finally:
+            self._turn.finish()
 
     def usage_stats(self) -> dict[str, int]:
         return self._usage.copy()
