@@ -30,7 +30,7 @@ class GameEnv:
         identities: dict[str, Identity] | None = None,
     ) -> None:
         """``identities`` (scon-hb2 contract): seat -> chosen identity, copied onto the game
-        at every reset like ``controller_specs``. Not yet implemented by the core piece."""
+        at every reset like ``controller_specs``."""
         if max_turns < 1:
             raise ValueError(f"max_turns must be >= 1, got {max_turns}")
         if reward_mode not in ("sparse", "shaped"):
@@ -45,6 +45,7 @@ class GameEnv:
         self.default_seed: int = default_seed
         self.controller_specs: dict[str, str] | None = controller_specs
         self.num_players: int = num_players
+        self.identities: dict[str, Identity] | None = identities
         self.possible_agents: list[str] = list(seats)
         self.agents: list[str] = []
 
@@ -73,6 +74,8 @@ class GameEnv:
         )
         if self.controller_specs is not None:
             game.controller_specs = dict(self.controller_specs)
+        if self.identities is not None:
+            game.identities = dict(self.identities)
         game, _, _, _ = self._executor.execute_pre_turn_logic(game)
 
         self._game = game

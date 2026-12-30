@@ -201,7 +201,7 @@ def build_observation(game: Game, player_id: str) -> PlayerObservation:
         rebellions_last_turn=rebellions,
         hyperspace_losses_last_turn=hyperspace_losses,
         order_errors=order_errors,
-        display_names=player_display_names(game.controller_specs, game.seed),
+        display_names=player_display_names(game.controller_specs, game.seed, game.identities),
         num_players=game.num_players,
         seats=game.seats,
         eliminated=dict(game.eliminated),
