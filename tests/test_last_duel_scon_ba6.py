@@ -1,6 +1,6 @@
-"""Per-duel control_after is restored and every combat record carries last_duel (scon-ba6).
+"""Per-duel control_after is restored and 3-4 seat records carry last_duel (scon-ba6).
 
-Interface assumed by these tests:
+Interface for 3-4 seats (two-seat events always default to True and omit the key on disk):
 - ``CombatEvent.last_duel: bool`` (default True), from ``src.engine.combat``.
 - ``process_combat(game)`` gives one CombatEvent per duel, in duel order; every event has a
   real ``control_after`` (the seat holding the star once that duel is over; None when
@@ -236,3 +236,33 @@ def test_ac5_two_seat_events_keep_their_control_values(owner, npc, ships):
     after, events = process_combat(game)
     assert events[-1].control_after == after.stars[0].owner
     assert all(e.last_duel for e in events)
+
+
+def test_ac5_two_seat_npc_battle_preserves_both_duels_and_reports():
+    game = _game([_star("J", None, 2, {"p1": 3, "p2": 4})], players=2)
+    game, events = TurnExecutor().execute_phase_combat(game)
+    assert [e.last_duel for e in events] == [True, True]
+    assert all("last_duel" not in d for d in game.combats_last_turn)
+    assert [(e.control_before, e.control_after) for e in events] == [(None, "p2"), ("p2", None)]
+
+    display = DisplayManager()
+    assert [display._format_combat_narrative(e, "p1", game) for e in events] == [
+        "⚔️ Commander (P1)'s fleet (3 ships) clashed with Commander (P2)'s fleet (4 ships) "
+        "arriving simultaneously at J (StarJ). Commander (P2) emerged victorious and now "
+        "controls J! (They lost 2 ships)",
+        "⚔️ Battle at J (StarJ) resulted in mutual destruction (2 vs 2 ships). "
+        "The star is now uncontrolled. (Both fleets destroyed)",
+    ]
+    obs = SimpleNamespace(
+        combats_last_turn=game.combats_last_turn,
+        stars=[],
+        hyperspace_losses_last_turn=[],
+        rebellions_last_turn=[],
+        messages_received=[],
+        messages_sent=[],
+        turn=11,
+    )
+    assert _turn_entry(obs, []) == (
+        "Turn 11: combat J p1 3->0 vs p2 4->2 winner defender control changed; "
+        "combat J p2 2->0 vs npc 2->0 winner None control changed; orders none"
+    )
