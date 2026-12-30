@@ -6,7 +6,7 @@ from tests.test_tui_single_app_scon_3r5 import Stub, duel_game, orchestrator, pl
 def test_scroll_through_final_turn_statistics_and_revealed_map(monkeypatch):
     game = duel_game()
     game.stars[1].x = 1
-    runner = orchestrator(game, p2=Stub())
+    runner = orchestrator(game, p2=Stub(), named=True)
 
     async def script(ui):
         await ui.human_turn(1)

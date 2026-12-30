@@ -200,8 +200,15 @@ class GameOrchestrator:
             def ask_human(seat: str) -> tuple[str, str]:
                 return self.players[seat].ask_identity()
 
+        # A seat named "human" but played by a controller is not asked (it keeps today's name).
+        humans = self.humans
+        specs = {
+            seat: spec
+            for seat, spec in self.controller_specs.items()
+            if not is_human_spec(spec) or seat in humans
+        }
         result = resolve_identities(
-            self.controller_specs,
+            specs,
             self.game.seed,
             controllers=llm_controllers,
             ask_human=ask_human,

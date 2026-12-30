@@ -40,6 +40,10 @@ KEPT_FLAGS = {
     "--p2",
     "--p3",
     "--p4",
+    "--p1-name",
+    "--p2-name",
+    "--p3-name",
+    "--p4-name",
     "--home-placement",
     "--log-trajectory",
 }

@@ -251,8 +251,12 @@ def play(monkeypatch, start, script, size=(160, 50)):
     return result
 
 
-def orchestrator(game=None, p1=None, p2=None, specs=("human", "stub:slow"), path=None):
-    """A --tui game. ``p1`` / ``p2`` are AI controllers; None means a human seat."""
+def orchestrator(game=None, p1=None, p2=None, specs=("human", "stub:slow"), path=None, named=False):
+    """A --tui game. ``p1`` / ``p2`` are AI controllers; None means a human seat.
+
+    ``named`` presets every human seat to "Commander", the identity that pressing Enter at
+    both pre-game prompts gives, so the script starts at turn 1 (scon-hb2).
+    """
     game = game or generate_map(42)
     seats = [
         game_cli._build_seat(pid, "human", game.seed, True)
@@ -266,7 +270,13 @@ def orchestrator(game=None, p1=None, p2=None, specs=("human", "stub:slow"), path
         use_tui=True,
         trajectory_path=path,
         controller_specs={"p1": specs[0], "p2": specs[1]},
+        name_presets=commanders({"p1": specs[0], "p2": specs[1]}) if named else None,
     )
+
+
+def commanders(specs):
+    """Name presets: every human seat is "Commander", as after Enter twice (scon-hb2)."""
+    return {pid: "Commander" for pid, spec in specs.items() if spec == "human"}
 
 
 def records_of(path):
@@ -315,6 +325,7 @@ def greedy_match(tmp_path_factory):
             use_tui=True,
             trajectory_path=path,
             controller_specs={"p1": "human", "p2": "bot:greedy"},
+            name_presets=commanders({"p1": "human"}),
         )
 
         async def script(ui):
@@ -366,6 +377,10 @@ def test_criterion_6_trajectory_matches_canonical_turn_order(greedy_match):
     for record in records:
         record.pop("game_id")
         record.pop("timestamp", None)
+    # scon-hb2 added the chosen identities to match_start; every other byte is as recorded.
+    assert records[0].pop("identities") == {
+        "p1": {"title": "Commander", "name": "", "label": "Commander (P1)"}
+    }
     end = records[-1]
     assert (end["type"], end["winner"], end["turns"]) == (
         "match_end",
@@ -393,7 +408,7 @@ def test_criterion_7_victory_summary_and_final_stats_are_in_the_tui(greedy_match
 
 def test_criterion_7_turn_cap_result_is_in_the_tui_until_a_key(monkeypatch, stubs, capsys):
     monkeypatch.setattr(game_cli, "MAX_TURNS", 2)
-    runner = orchestrator(p2=stubs())
+    runner = orchestrator(p2=stubs(), named=True)
 
     async def script(ui):
         for turn in (1, 2):
@@ -410,7 +425,7 @@ def test_criterion_7_turn_cap_result_is_in_the_tui_until_a_key(monkeypatch, stub
 def test_criterion_2_controller_error_does_not_print(monkeypatch, stubs, capsys):
     prints = spy_on_prints(monkeypatch)
     stub = stubs(error=RuntimeError("model unavailable"))
-    runner = orchestrator(p2=stub)
+    runner = orchestrator(p2=stub, named=True)
 
     async def script(ui):
         for turn in (1, 2, 3):
@@ -458,7 +473,7 @@ def test_human_turn_shows_combat_hyperspace_and_rebellion_events(monkeypatch, st
         )
 
     monkeypatch.setattr(TurnExecutor, "execute_pre_turn_logic", with_events)
-    runner = orchestrator(p2=stubs())
+    runner = orchestrator(p2=stubs(), named=True)
 
     async def script(ui):
         await ui.human_turn(1)
@@ -480,7 +495,7 @@ def test_human_turn_shows_combat_hyperspace_and_rebellion_events(monkeypatch, st
 
 def test_criterion_3_indicator_names_opponent_and_counts_seconds(monkeypatch, stubs):
     stub = stubs(gated=True)
-    runner = orchestrator(p2=stub)
+    runner = orchestrator(p2=stub, named=True)
 
     async def script(ui):
         await ui.human_turn(1)
@@ -518,7 +533,7 @@ def test_criterion_3_indicator_names_opponent_and_counts_seconds(monkeypatch, st
 
 def test_criterion_3_indicator_while_an_ai_p1_moves_first(monkeypatch, stubs):
     stub = stubs(gated=True)
-    runner = orchestrator(p1=stub, specs=("stub:first", "human"))
+    runner = orchestrator(p1=stub, specs=("stub:first", "human"), named=True)
 
     async def script(ui):
         await ui.thinking()
@@ -534,7 +549,7 @@ def test_criterion_3_indicator_while_an_ai_p1_moves_first(monkeypatch, stubs):
 
 def test_criterion_3_indicator_is_visible_on_an_80x24_terminal(monkeypatch, stubs):
     stub = stubs(gated=True)
-    runner = orchestrator(p2=stub)
+    runner = orchestrator(p2=stub, named=True)
 
     async def script(ui):
         await ui.human_turn(1)
@@ -554,7 +569,9 @@ def test_criterion_1_and_3_claude_v1_match_started_by_main(monkeypatch, stubs):
     stub = stubs(gated=True)
     monkeypatch.setattr(claude_v1, "ClaudeV1Player", lambda *args, **kwargs: stub)
     monkeypatch.setattr(game_cli, "MAX_TURNS", 3)
-    monkeypatch.setattr(sys, "argv", ["game.py", "--p2", "claude:v1", "--tui"])
+    monkeypatch.setattr(
+        sys, "argv", ["game.py", "--p2", "claude:v1", "--tui", "--p1-name", "Commander"]
+    )
 
     async def script(ui):
         for turn in (1, 2, 3):
@@ -584,7 +601,7 @@ def test_criterion_4_read_only_commands_work_and_orders_are_refused(monkeypatch,
     other = next(s.id for s in game.stars if s.id != home)
     move = f"move 1 from {home} to {other}".lower()
     path = tmp_path / "trajectory.jsonl"
-    runner = orchestrator(game, p2=stub, path=path)
+    runner = orchestrator(game, p2=stub, path=path, named=True)
 
     async def script(ui):
         await ui.human_turn(1)
@@ -632,7 +649,7 @@ def test_criterion_4_read_only_commands_work_and_orders_are_refused(monkeypatch,
 
 def test_criterion_5_slow_controller_does_not_freeze_the_ui(monkeypatch, stubs):
     stub = stubs(delay=5.0)
-    runner = orchestrator(p2=stub)
+    runner = orchestrator(p2=stub, named=True)
 
     async def script(ui):
         await ui.human_turn(1)
@@ -678,13 +695,15 @@ def duel_game():
 
 
 def test_criterion_8_hotseat_plays_a_full_game_in_one_app(monkeypatch, capsys):
-    runner = orchestrator(duel_game(), specs=("human", "human"))
+    runner = orchestrator(duel_game(), specs=("human", "human"), named=True)
     seats = []
 
     async def script(ui):
         for turn in range(1, 15):
             for pid, other in (("p1", "p2"), ("p2", "p1")):
-                header = f"Turn {turn} - Commander ({pid.upper()})"
+                # two humans who press Enter are "Commander" and "Commander II" (scon-hb2)
+                name = "Commander" if pid == "p1" else "Commander II"
+                header = f"Turn {turn} - {name} ({pid.upper()})"
                 await ui.until(
                     lambda: SUMMARY in ui.everything() or header in ui.terminal(), header
                 )
@@ -726,7 +745,7 @@ def test_criterion_8_hotseat_plays_a_full_game_in_one_app(monkeypatch, capsys):
 def test_criterion_9_ends_cleanly(monkeypatch, stubs, tmp_path, how, state):
     stub = stubs(gated=True)
     path = tmp_path / "trajectory.jsonl"
-    runner = orchestrator(p2=stub, path=path)
+    runner = orchestrator(p2=stub, path=path, named=True)
     closed_logs = []
     original_exit = TrajectoryLogger.__exit__
 
@@ -784,7 +803,7 @@ class Stub:
         Path(marks, "closed").touch()
 
 registry.register_controller("stub", lambda spec, seed: Stub())
-sys.argv = ["game.py", "--p2", "stub:slow", "--tui", "--log-trajectory", path]
+sys.argv = ["game.py", "--p2", "stub:slow", "--tui", "--log-trajectory", path, "--p1-name", "Commander"]
 game.main()
 """
 
