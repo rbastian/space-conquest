@@ -98,7 +98,15 @@ def player_names(records: Sequence[dict[str, Any]]) -> set[str]:
     labels = start.get("display_names") or player_display_names(
         start.get("controllers") or {}, start.get("seed", 42)
     )
-    return {label.removesuffix(f" ({seat.upper()})") for seat, label in labels.items()}
+    names = {label.removesuffix(f" ({seat.upper()})") for seat, label in labels.items()}
+    for identity in (start.get("identities") or {}).values():
+        title = (identity.get("title") or "").strip()
+        name = (identity.get("name") or "").strip()
+        if name:
+            names.add(name)
+            if title:
+                names.add(f"{title} {name}")
+    return names
 
 
 def star_names(records: Sequence[dict[str, Any]]) -> set[str]:
