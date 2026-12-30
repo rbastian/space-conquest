@@ -89,6 +89,7 @@ class HumanPlayer:
             defender_losses=d["defender_losses"],
             control_before=d.get("control_before"),
             control_after=d.get("control_after"),
+            last_duel=d.get("last_duel", True),
             simultaneous=d.get("simultaneous", False),
         )
 

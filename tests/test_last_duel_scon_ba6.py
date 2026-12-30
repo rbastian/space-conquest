@@ -21,6 +21,7 @@ import pytest
 
 from src.engine.combat import CombatEvent, process_combat
 from src.engine.turn_executor import TurnExecutor
+from src.env.observation import PlayerObservation
 from src.interface.display import DisplayManager
 from src.interface.human_player import HumanPlayer
 from src.models.game import Game
@@ -253,14 +254,17 @@ def test_ac5_two_seat_npc_battle_preserves_both_duels_and_reports():
         "⚔️ Battle at J (StarJ) resulted in mutual destruction (2 vs 2 ships). "
         "The star is now uncontrolled. (Both fleets destroyed)",
     ]
-    obs = SimpleNamespace(
+    obs = PlayerObservation(
+        turn=game.turn,
+        player_id="p1",
+        home_star="A",
+        winner=None,
+        stars=(),
+        fleets=(),
         combats_last_turn=game.combats_last_turn,
-        stars=[],
         hyperspace_losses_last_turn=[],
         rebellions_last_turn=[],
-        messages_received=[],
-        messages_sent=[],
-        turn=11,
+        order_errors=[],
     )
     assert _turn_entry(obs, []) == (
         "Turn 11: combat J p1 3->0 vs p2 4->2 winner defender control changed; "
