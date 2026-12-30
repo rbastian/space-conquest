@@ -15,7 +15,6 @@ Interface for 3-4 seats (two-seat events always default to True and omit the key
 """
 
 import dataclasses
-from types import SimpleNamespace
 
 import pytest
 
@@ -78,13 +77,18 @@ def test_ac1_non_final_duel_is_not_a_none_after_the_loop_removal():
 def test_ac1_v1_report_says_unchanged_for_the_non_final_duel():
     _, events = process_combat(_held_game())
     first = dict(events[0].__dict__)
-    obs = SimpleNamespace(
+    obs = PlayerObservation(
+        player_id="p1",
+        home_star="A",
+        winner=None,
+        num_players=3,
+        seats=("p1", "p2", "p3"),
+        fleets=(),
         combats_last_turn=[first],
-        stars=[],
+        stars=(),
         hyperspace_losses_last_turn=[],
         rebellions_last_turn=[],
-        messages_received=[],
-        messages_sent=[],
+        order_errors=[],
         turn=11,
     )
     text = _turn_entry(obs, [])
@@ -97,13 +101,18 @@ def test_ac1_v1_report_still_says_changed_when_control_changes():
     game = _game([_star("W", "p1", 0, {"p1": 2, "p3": 9})])
     _, (event,) = process_combat(game)
     assert event.control_before == "p1" and event.control_after == "p3"
-    obs = SimpleNamespace(
+    obs = PlayerObservation(
+        player_id="p1",
+        home_star="A",
+        winner=None,
+        num_players=3,
+        seats=("p1", "p2", "p3"),
+        fleets=(),
         combats_last_turn=[dict(event.__dict__)],
-        stars=[],
+        stars=(),
         hyperspace_losses_last_turn=[],
         rebellions_last_turn=[],
-        messages_received=[],
-        messages_sent=[],
+        order_errors=[],
         turn=11,
     )
     assert "control changed" in _turn_entry(obs, [])
