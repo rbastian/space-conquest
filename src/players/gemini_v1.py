@@ -94,6 +94,7 @@ class GeminiV1Player:
         self._usage = {
             "calls": 0,
             "errors": 0,
+            "truncated": 0,
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_input_tokens": 0,
@@ -185,7 +186,7 @@ class GeminiV1Player:
                         ],
                         config=config,
                     )
-                self._record_usage(getattr(response, "usage_metadata", None))
+                self._record_usage(response)
                 self._turn.record_tokens(self.usage_stats())
                 pick = None
                 candidates = response.candidates or []
@@ -211,14 +212,20 @@ class GeminiV1Player:
         return self._usage.copy()
 
     def last_turn_meta(self) -> dict[str, Any]:
-        meta = {"plan": asdict(self.plan), **self._turn.meta(self.thoughts)}
+        meta = {
+            "plan": asdict(self.plan),
+            **self._turn.meta(self.thoughts, self.effort, self._usage["truncated"]),
+        }
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
         if self._memory is not None:
             meta.update(self._memory.meta())
         return meta
 
-    def _record_usage(self, usage: types.GenerateContentResponseUsageMetadata | None) -> None:
+    def _record_usage(self, response: types.GenerateContentResponse) -> None:
+        if any(c.finish_reason == types.FinishReason.MAX_TOKENS for c in response.candidates or []):
+            self._usage["truncated"] += 1
+        usage = getattr(response, "usage_metadata", None)
         self._usage["input_tokens"] += getattr(usage, "prompt_token_count", None) or 0
         self._usage["output_tokens"] += getattr(usage, "candidates_token_count", None) or 0
         self._usage["cached_input_tokens"] += (
@@ -268,7 +275,7 @@ class GeminiV1Player:
                 response: types.GenerateContentResponse = self._client.models.generate_content(
                     model=self.model, contents=contents, config=self._config
                 )
-            self._record_usage(getattr(response, "usage_metadata", None))
+            self._record_usage(response)
             self._turn.record_tokens(self.usage_stats())
             if not isinstance(response.candidates, list) or not response.candidates:
                 raise ValueError("Missing Gemini candidates")

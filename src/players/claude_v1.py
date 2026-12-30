@@ -129,6 +129,7 @@ class ClaudeV1Player:
 
         self._calls: int = 0
         self._errors: int = 0
+        self._truncated = 0
         self._input_tokens: int = 0
         self._cache_creation_input_tokens: int = 0
         self._cache_read_input_tokens: int = 0
@@ -182,7 +183,7 @@ class ClaudeV1Player:
                         tools=[to_anthropic_tool(CHOOSE_IDENTITY_SPEC)],
                         tool_choice={"type": "tool", "name": CHOOSE_IDENTITY_SPEC.name},
                     )
-                self._record_usage(getattr(response, "usage", None))
+                self._record_usage(response)
                 self._turn.record_tokens(self.usage_stats())
                 pick = None
                 for block in getattr(response, "content", None) or []:
@@ -207,6 +208,7 @@ class ClaudeV1Player:
         return {
             "calls": self._calls,
             "errors": self._errors,
+            "truncated": self._truncated,
             "input_tokens": self._input_tokens,
             "cache_creation_input_tokens": self._cache_creation_input_tokens,
             "cache_read_input_tokens": self._cache_read_input_tokens,
@@ -215,14 +217,20 @@ class ClaudeV1Player:
 
     def last_turn_meta(self) -> dict[str, Any]:
         """Return the current memory and token totals across this turn's calls."""
-        meta = {"plan": asdict(self.plan), **self._turn.meta(self.thoughts)}
+        meta = {
+            "plan": asdict(self.plan),
+            **self._turn.meta(self.thoughts, self.effort, self._truncated),
+        }
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
         if self._memory is not None:
             meta.update(self._memory.meta())
         return meta
 
-    def _record_usage(self, usage_obj: Any) -> None:
+    def _record_usage(self, response: Any) -> None:
+        if getattr(response, "stop_reason", None) == "max_tokens":
+            self._truncated += 1
+        usage_obj = getattr(response, "usage", None)
         if usage_obj is None:
             return
         self._input_tokens += int(getattr(usage_obj, "input_tokens", 0) or 0)
@@ -302,7 +310,7 @@ class ClaudeV1Player:
                 logger.warning("Anthropic API error on turn %s: %s", obs.turn, exc)
                 return []
 
-            self._record_usage(getattr(response, "usage", None))
+            self._record_usage(response)
             self._turn.record_tokens(self.usage_stats())
 
             content = getattr(response, "content", None)

@@ -10,7 +10,7 @@ from dataclasses import asdict
 from typing import Any, TypedDict, cast
 
 import openai
-from openai.types.responses import FunctionToolParam, Response, ResponseInputParam, ResponseUsage
+from openai.types.responses import FunctionToolParam, Response, ResponseInputParam
 from openai.types.shared import ReasoningEffort
 from openai.types.shared_params import Reasoning
 
@@ -96,6 +96,7 @@ class OpenAIV1Player:
         self._usage = {
             "calls": 0,
             "errors": 0,
+            "truncated": 0,
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_input_tokens": 0,
@@ -156,7 +157,7 @@ class OpenAIV1Player:
                         ],
                         **self._request_options(naming=True),
                     )
-                self._record_usage(response.usage)
+                self._record_usage(response)
                 self._turn.record_tokens(self.usage_stats())
                 pick = None
                 for item in response.output or []:
@@ -178,14 +179,24 @@ class OpenAIV1Player:
         return self._usage.copy()
 
     def last_turn_meta(self) -> dict[str, Any]:
-        meta = {"plan": asdict(self.plan), **self._turn.meta(self.thoughts)}
+        meta = {
+            "plan": asdict(self.plan),
+            **self._turn.meta(self.thoughts, self.effort, self._usage["truncated"]),
+        }
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
         if self._memory is not None:
             meta.update(self._memory.meta())
         return meta
 
-    def _record_usage(self, usage: ResponseUsage | None) -> None:
+    def _record_usage(self, response: Response) -> None:
+        if (
+            response.status == "incomplete"
+            and response.incomplete_details is not None
+            and response.incomplete_details.reason == "max_output_tokens"
+        ):
+            self._usage["truncated"] += 1
+        usage = response.usage
         if usage is None:
             return
         self._usage["input_tokens"] += usage.input_tokens
@@ -246,7 +257,7 @@ class OpenAIV1Player:
                     previous_response_id=previous_id,
                     **options,
                 )
-            self._record_usage(response.usage)
+            self._record_usage(response)
             self._turn.record_tokens(self.usage_stats())
             for item in response.output or []:
                 if item.type == "function_call" and item.name:

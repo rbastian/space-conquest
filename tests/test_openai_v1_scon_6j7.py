@@ -526,6 +526,7 @@ def test_criterion_7_usage_stats_sums_tokens_across_calls():
     stats = player.usage_stats()
 
     assert stats == {
+        "truncated": 0,
         "calls": 3,
         "errors": 0,
         "input_tokens": 301,

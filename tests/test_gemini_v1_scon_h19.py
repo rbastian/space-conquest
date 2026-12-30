@@ -655,6 +655,7 @@ def test_criterion_8_usage_stats_sums_tokens_across_calls():
     player.get_orders(board(turn=4))
 
     assert player.usage_stats() == {
+        "truncated": 0,
         "calls": 3,
         "errors": 0,
         "input_tokens": 301,
@@ -674,6 +675,7 @@ def test_criterion_8_missing_usage_fields_count_as_zero():
     player.get_orders(board(turn=5))
 
     assert player.usage_stats() == {
+        "truncated": 0,
         "calls": 3,
         "errors": 0,
         "input_tokens": 9,
@@ -696,6 +698,7 @@ def test_criterion_8_last_turn_meta_has_the_plan_and_this_turns_tokens(monkeypat
     meta = player.last_turn_meta()
 
     assert meta == {
+        "truncated": 0,
         "plan": asdict(player.plan),
         "input_tokens": 12,
         "output_tokens": 5,
