@@ -124,8 +124,13 @@ class GeminiV1Player:
             ],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
-        if self.thoughts:
-            config.thinking_config = types.ThinkingConfig(include_thoughts=True)
+        if self.thoughts or self.effort is not None:
+            thinking = types.ThinkingConfig()
+            if self.thoughts:
+                thinking.include_thoughts = True
+            if self.effort is not None:
+                thinking.thinking_level = types.ThinkingLevel(self.effort.upper())
+            config.thinking_config = thinking
         return config
 
     def pop_outgoing_messages(self) -> list[OutgoingMessage]:
@@ -167,6 +172,8 @@ class GeminiV1Player:
                     ),
                     automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
                 )
+                if self.effort is not None:
+                    config.thinking_config = self._config.thinking_config
                 with self._turn.time_call():
                     response = self._client.models.generate_content(
                         model=self.model,

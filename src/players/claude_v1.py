@@ -46,6 +46,7 @@ from .llm_v1_common import Intent as Intent
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TOKENS = 2048
+EFFORT_MAX_TOKENS = 16000
 
 SYSTEM_BLOCKS: list[dict[str, Any]] = [
     {
@@ -134,6 +135,11 @@ class ClaudeV1Player:
         self._output_tokens: int = 0
         self._turn = TurnTelemetry(self.usage_stats())
 
+    def _output_options(self) -> dict[str, Any]:
+        if self.effort is None:
+            return {"max_tokens": DEFAULT_MAX_TOKENS}
+        return {"max_tokens": EFFORT_MAX_TOKENS, "output_config": {"effort": self.effort}}
+
     def _tools_for(self, num_players: int) -> list[dict[str, Any]]:
         tools = [to_anthropic_tool(spec) for spec in tool_specs(self.memory, num_players >= 3)]
         tools[-1]["cache_control"] = {"type": "ephemeral"}
@@ -168,7 +174,7 @@ class ClaudeV1Player:
                 with self._turn.time_call():
                     response = self._client.messages.create(
                         model=self.model,
-                        max_tokens=DEFAULT_MAX_TOKENS,
+                        **self._output_options(),
                         system=IDENTITY_SYSTEM_TEXT,
                         messages=[
                             {"role": "user", "content": build_identity_prompt(seat, num_players)}
@@ -277,7 +283,7 @@ class ClaudeV1Player:
                 with self._turn.time_call():
                     response = self._client.messages.create(
                         model=self.model,
-                        max_tokens=DEFAULT_MAX_TOKENS,
+                        **self._output_options(),
                         system=self._system_blocks,
                         messages=request_messages,
                         tools=self._tools,

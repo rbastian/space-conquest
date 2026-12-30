@@ -11,6 +11,7 @@ from typing import Any, TypedDict, cast
 
 import openai
 from openai.types.responses import FunctionToolParam, Response, ResponseInputParam, ResponseUsage
+from openai.types.shared import ReasoningEffort
 from openai.types.shared_params import Reasoning
 
 from ..env.observation import PlayerObservation
@@ -102,6 +103,14 @@ class OpenAIV1Player:
         }
         self._turn = TurnTelemetry(self.usage_stats())
 
+    def _request_options(self, *, naming: bool = False) -> _RequestOptions:
+        reasoning: Reasoning = {}
+        if self.effort is not None:
+            reasoning["effort"] = cast(ReasoningEffort, self.effort)
+        if self.thoughts and (not naming or self.effort is not None):
+            reasoning["summary"] = "auto"
+        return {"reasoning": reasoning} if reasoning else {}
+
     def _tools_for(self, num_players: int) -> list[FunctionToolParam]:
         return [
             cast(FunctionToolParam, {**to_openai_tool(spec), "strict": False})
@@ -145,6 +154,7 @@ class OpenAIV1Player:
                         input=[
                             {"role": "user", "content": build_identity_prompt(seat, num_players)}
                         ],
+                        **self._request_options(naming=True),
                     )
                 self._record_usage(response.usage)
                 self._turn.record_tokens(self.usage_stats())
@@ -218,7 +228,7 @@ class OpenAIV1Player:
             self._turn.finish()
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
-        options: _RequestOptions = {"reasoning": {"summary": "auto"}} if self.thoughts else {}
+        options = self._request_options()
         previous_id = None
         inputs: ResponseInputParam = [
             {"role": "user", "content": build_user_message(obs, self.plan, self._memory)}
