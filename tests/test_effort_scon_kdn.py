@@ -26,12 +26,12 @@ Interface assumed by these tests
 from __future__ import annotations
 
 import itertools
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from anthropic.types import ThinkingBlock
 from google.genai import types
+from openai.types.responses.response import IncompleteDetails
 
 from src.players import claude_v1
 from src.players.claude_v1 import ClaudeV1Player
@@ -408,7 +408,7 @@ def test_criterion_7_gemini_without_cut_off_reports_zero():
 def cut_openai(reason="max_output_tokens"):
     response = oa.route()
     response.status = "incomplete"
-    response.incomplete_details = SimpleNamespace(reason=reason)
+    response.incomplete_details = IncompleteDetails(reason=reason)
     return response
 
 
