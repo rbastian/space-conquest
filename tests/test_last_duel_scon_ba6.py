@@ -166,12 +166,12 @@ def test_ac2_two_seat_events_are_always_last_duel():
 # --- AC3 ------------------------------------------------------------------------
 
 
-def test_ac3_non_final_messages_never_say_now_controls_final_does():
+def test_ac3_non_final_messages_never_say_now_controls_final_holds():
     game, events = process_combat(_held_game())
     display = DisplayManager()
     msgs = [display._format_combat_narrative(e, "p2", game) for e in events]
     assert "now controls" not in msgs[0]
-    assert f"{display.seat_names(game)['p1']} now controls W" in msgs[1]
+    assert f"{display.seat_names(game)['p1']} holds W." in msgs[1]
 
 
 def test_ac3_non_final_message_ignores_a_real_control_after():
