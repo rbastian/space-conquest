@@ -48,9 +48,10 @@ class CombatEvent:
         attacker_losses: Attacker casualties
         defender_losses: Defender casualties
         control_before: Star owner before this duel (seat id, or None for NPC/uncontrolled)
-        control_after: Star owner after combat (None while contested in 3-4 seat games)
+        control_after: Star owner after this duel (None for NPC/uncontrolled)
         simultaneous: PvP duel at a star nobody controlled before the duel
         arriving_fleets: List of (owner, origin, distance) for fleets that arrived this turn
+        last_duel: Final duel at this star in 3-4 seat games, always True for two seats
     """
 
     star_id: str
@@ -69,6 +70,7 @@ class CombatEvent:
     control_after: str | None
     simultaneous: bool = False
     arriving_fleets: list[tuple[str, str, int]] | None = None
+    last_duel: bool = True
 
 
 @dataclass
@@ -167,9 +169,9 @@ def process_combat(game: Game) -> tuple[Game, list[CombatEvent]]:
         events = _resolve_star_combat(game, star)
         if game.num_players > 2 and events:
             # A duel winner can still face another fleet or the NPC garrison.
-            # After a tie, a remaining seat may take the star without a duel.
             for event in events[:-1]:
-                event.control_after = None
+                event.last_duel = False
+            # After a tie, a remaining seat may take the star without a duel.
             events[-1].control_after = star.owner
         combat_events.extend(events)
     return game, combat_events
@@ -231,7 +233,9 @@ def _resolve_seat_battle(
             owner = None
         game.ships_lost_combat[duel.attacker] += result.attacker_losses
         game.ships_lost_combat[duel.defender] += result.defender_losses
-        events.append(_event(star, duel, control_before, owner))
+        # The NPC still holds the star during PvP. Two-seat logs record the duel winner.
+        control_after = None if game.num_players > 2 and star.npc_ships else owner
+        events.append(_event(star, duel, control_before, control_after))
 
     # After a fight every seat's entry is written (0 unless it survived), as before.
     for seat in game.seats:

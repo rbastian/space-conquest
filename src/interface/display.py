@@ -997,7 +997,7 @@ class DisplayManager:
         else:
             result = f"{attacker} and {defender} destroyed each other."
 
-        if event.control_after is not None:
+        if event.last_duel and event.control_after is not None:
             result += f" {names[event.control_after]} now controls {event.star_id}!"
         return f"{REPORT_EMOJIS['combat']} At {event.star_name}, {result}"
 

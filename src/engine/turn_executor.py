@@ -145,6 +145,7 @@ class TurnExecutor:
                 "defender_losses": event.defender_losses,
                 "control_before": event.control_before,
                 "control_after": event.control_after,
+                **({"last_duel": event.last_duel} if game.num_players > 2 else {}),
                 "simultaneous": event.simultaneous,
                 "arriving_fleets": event.arriving_fleets,
             }
