@@ -26,7 +26,12 @@ from src.models.game import Game
 from src.models.order import Order
 from src.players.llm_v1_common import FatalProviderError
 from src.players.registry import create_controller, is_human_spec
-from src.utils.naming import player_display_names
+from src.utils.naming import (
+    NamingResult,
+    identity_records,
+    player_display_names,
+    resolve_identities,
+)
 from src.utils.serialization import load_game, save_game
 
 if TYPE_CHECKING:
@@ -179,7 +184,34 @@ class GameOrchestrator:
 
         return self.game
 
+    def _resolve_identities(self) -> NamingResult:
+        """Pick the seats' identities for a new game; a loaded game keeps its saved ones."""
+        if not self.choose_identities:
+            return NamingResult(identities=dict(self.game.identities))
+        llm_controllers = {
+            seat: player.controller
+            for seat, player in self.players.items()
+            if isinstance(player, ControllerAdapter)
+        }
+        if self.tui:
+            ask_human = self.tui.ask_identity
+        else:
+
+            def ask_human(seat: str) -> tuple[str, str]:
+                return self.players[seat].ask_identity()
+
+        result = resolve_identities(
+            self.controller_specs,
+            self.game.seed,
+            controllers=llm_controllers,
+            ask_human=ask_human,
+            preset=self.name_presets,
+        )
+        self.game.identities = dict(result.identities)
+        return result
+
     def _run_turns(self, log: TrajectoryLogger | None) -> None:
+        naming = self._resolve_identities()
         if log:
             game_id = uuid4().hex
             log.log_match_start(
@@ -189,7 +221,10 @@ class GameOrchestrator:
                 MAX_TURNS,
                 "sparse",
                 self.controller_specs,
-                player_display_names(self.controller_specs, self.game.seed),
+                player_display_names(self.controller_specs, self.game.seed, self.game.identities),
+                identity_records(self.controller_specs, self.game.seed, naming)
+                if naming.identities
+                else None,
             )
 
         initial_winner = self.game.winner
@@ -303,7 +338,7 @@ class GameOrchestrator:
         """
         orders = {}
         self._outgoing: dict[str, list] = {}
-        names = player_display_names(self.controller_specs, self.game.seed)
+        names = player_display_names(self.controller_specs, self.game.seed, self.game.identities)
         living = self.game.living_seats()
         humans = self.humans
         if self.tui and humans and humans.isdisjoint(living):
@@ -455,6 +490,14 @@ Examples:
         metavar="SPEC",
         help="Controller spec for player 4 (adds a fourth seat; requires --p3)",
     )
+    for n in range(1, 5):
+        parser.add_argument(
+            f"--p{n}-name",
+            type=str,
+            default=None,
+            metavar="TEXT",
+            help=f"Title and name for player {n}, e.g. 'Emperor Vale' (skips the prompt)",
+        )
     parser.add_argument(
         "--home-placement",
         choices=("corners", "random"),
@@ -495,6 +538,19 @@ Examples:
         )
         if spec is not None
     }
+    name_flags = {
+        seat: text
+        for seat, text in zip(
+            ("p1", "p2", "p3", "p4"),
+            (args.p1_name, args.p2_name, args.p3_name, args.p4_name),
+            strict=True,
+        )
+        if text is not None
+    }
+    for seat in name_flags:
+        if seat not in specs:
+            print(f"Error: --{seat}-name requires --{seat}", file=sys.stderr)
+            sys.exit(2)
 
     if args.tui and not any(is_human_spec(spec) for spec in specs.values()):
         print(
@@ -549,6 +605,8 @@ Examples:
         p4_controller=seats.get("p4"),
         trajectory_path=args.log_trajectory,
         controller_specs=specs,
+        name_presets=name_flags,
+        choose_identities=not args.load,
     )
     try:
         final_game = orchestrator.run()

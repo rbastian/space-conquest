@@ -19,7 +19,7 @@ from ..engine.outcome import Outcome, game_outcome
 from ..models.game import HomePlacement
 from ..players.llm_v1_common import FatalProviderError
 from ..players.registry import create_controller, is_human_spec
-from ..utils.naming import player_display_names
+from ..utils.naming import identity_records, player_display_names, resolve_identities
 from .controller import Controller, collect_outgoing_messages
 from .game_env import GameEnv
 from .trajectory import TrajectoryLogger, final_stats, turn_meta
@@ -142,12 +142,6 @@ def _run_single_match(
     p2_spec = spec_b if a_slot == "p1" else spec_a
 
     specs = {"p1": p1_spec, "p2": p2_spec}
-    env = GameEnv(
-        max_turns=max_turns,
-        reward_mode="sparse",
-        home_placement=home_placement,
-        controller_specs=specs,
-    )
     c_p1 = create_controller(p1_spec, seed=seed)
     c_p2 = create_controller(p2_spec, seed=seed)
     controllers: dict[str, Controller] = {"p1": c_p1, "p2": c_p2}
@@ -159,6 +153,14 @@ def _run_single_match(
     try:
         _call_reset(c_p1, "p1", seed)
         _call_reset(c_p2, "p2", seed)
+        naming = resolve_identities(specs, seed, controllers=controllers)
+        env = GameEnv(
+            max_turns=max_turns,
+            reward_mode="sparse",
+            home_placement=home_placement,
+            controller_specs=specs,
+            identities=naming.identities,
+        )
         obs, _ = env.reset(seed=seed)
 
         logger = None
@@ -178,7 +180,8 @@ def _run_single_match(
                     max_turns,
                     env.reward_mode,
                     specs,
-                    player_display_names(specs, seed),
+                    player_display_names(specs, seed, naming.identities),
+                    identity_records(specs, seed, naming) if naming.identities else None,
                 )
             while env.agents:
                 if log:
@@ -259,13 +262,6 @@ def run_match(
     if seats != [f"p{i}" for i in range(1, len(seats) + 1)] or not 2 <= len(seats) <= 4:
         raise ValueError(f"specs must be keyed p1..pN with 2-4 seats, got {seats}")
 
-    env = GameEnv(
-        max_turns=max_turns,
-        reward_mode="sparse",
-        home_placement=home_placement,
-        controller_specs=dict(specs),
-        num_players=len(seats),
-    )
     controllers: dict[str, Controller] = {}
     order_errors = dict.fromkeys(seats, 0)
     usage: dict[str, dict[str, int | float]] = {}
@@ -274,6 +270,15 @@ def run_match(
             controllers[seat] = create_controller(specs[seat], seed=seed)
         for seat in seats:
             _call_reset(controllers[seat], seat, seed)
+        naming = resolve_identities(specs, seed, controllers=controllers)
+        env = GameEnv(
+            max_turns=max_turns,
+            reward_mode="sparse",
+            home_placement=home_placement,
+            controller_specs=dict(specs),
+            num_players=len(seats),
+            identities=naming.identities,
+        )
         obs, _ = env.reset(seed=seed)
 
         logger = None
@@ -294,7 +299,8 @@ def run_match(
                     max_turns,
                     env.reward_mode,
                     specs,
-                    player_display_names(specs, seed),
+                    player_display_names(specs, seed, naming.identities),
+                    identity_records(specs, seed, naming) if naming.identities else None,
                 )
             while env.agents:
                 acting = list(env.agents)
