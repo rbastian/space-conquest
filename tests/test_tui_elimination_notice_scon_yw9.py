@@ -107,6 +107,11 @@ def build(spec_kinds, use_tui, victim, raider_seat, delay=0.0):
         use_tui=use_tui,
         p3_controller=seats["p3"],
         controller_specs=specs,
+        # The TUI scripts start at turn 1: humans get the identity Enter twice gives (scon-hb2).
+        # Text mode answers the name prompts through the fake input instead.
+        name_presets={pid: "Commander" for pid in specs if specs[pid] == "human"}
+        if use_tui
+        else None,
     )
     raider.orch = orch
     raider.me = raider_seat

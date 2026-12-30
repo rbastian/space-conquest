@@ -435,6 +435,9 @@ def test_criterion_4_game_main_tui_mode_exits_nonzero_without_saving(monkeypatch
         def human_orders(self, game: Any, player_id: str) -> list[Order]:
             return []
 
+        def ask_identity(self, seat: str) -> tuple[str, str]:
+            return ("", "")  # Enter twice: the default title (scon-hb2)
+
         def __getattr__(self, name: str) -> Any:
             return MagicMock()
 

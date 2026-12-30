@@ -7,7 +7,7 @@ from tests.test_tui_single_app_scon_3r5 import Stub, orchestrator, play
 def test_status_during_opening_ai_turn_and_final_screen(monkeypatch):
     monkeypatch.setattr(game, "MAX_TURNS", 1)
     opponent = Stub(gated=True)
-    runner = orchestrator(p1=opponent, specs=("stub:first", "human"))
+    runner = orchestrator(p1=opponent, specs=("stub:first", "human"), named=True)
 
     async def script(ui):
         await ui.thinking()

@@ -75,7 +75,12 @@ class TrajectoryLogger:
         reward_mode: str,
         controllers: dict[str, str],
         display_names: dict[str, str] | None = None,
+        identities: dict[str, dict[str, Any]] | None = None,
     ) -> None:
+        """CONTRACT (scon-hb2, piece logs): ``identities`` is naming.identity_records(...),
+        seat -> {"title", "name", "label"[, "meta"]}. Written as the record's
+        ``identities`` key when given; omitted otherwise (records unchanged)."""
+        extra: dict[str, Any] = {} if identities is None else {"identities": identities}
         self._write(
             "match_start",
             game_id,
@@ -86,6 +91,7 @@ class TrajectoryLogger:
             reward_mode=reward_mode,
             controllers=controllers,
             display_names=display_names or {},
+            **extra,
         )
 
     def log_step(

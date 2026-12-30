@@ -58,6 +58,21 @@ def name_for(seat, spec, seed: Any = 42):
     return bare(get_player_display_name(seat, spec, seed), seat)
 
 
+def turn_request(client):
+    """The first turn request: v1 players first make the pre-game naming request (scon-hb2)."""
+    texts = [
+        json.dumps(r, default=lambda obj: obj.model_dump(mode="json")) for r in client.requests
+    ]
+    return next(text for text in texts if "choose_identity" not in text)
+
+
+def llm_label(seat, spec, word):
+    """The label of an LLM seat whose identity pick fell back (scon-hb2): today's pool surname,
+    the default title and the model word."""
+    family = surname(name_for(seat, spec), word)
+    return f"Admiral {family} [{word}] ({seat.upper()})"
+
+
 def surname(name, word):
     assert name.startswith(f"Admiral {word} ")
     family = name.removeprefix(f"Admiral {word} ")
@@ -267,12 +282,12 @@ def test_ac7_ac8_both_llm_prompts_match_log(
     (path,) = tmp_path.glob("*.jsonl")
     start = load_trajectory(path)[0]
     for client in clients:
-        request = json.dumps(client.requests[0], default=lambda obj: obj.model_dump(mode="json"))
+        request = turn_request(client)
         for pid in ("p1", "p2"):
-            assert f"Admiral {word} " in request
-            name = name_for(pid, spec)
-            assert f"{name} ({pid.upper()})" in request
-            assert bare(start["display_names"][pid], pid) == name
+            assert f"[{word}]" in request
+            label = llm_label(pid, spec, word)
+            assert label in request
+            assert start["display_names"][pid] == label
 
 
 @pytest.mark.parametrize("forbidden", [*BOTS.values(), *ADMIRAL_SURNAMES])
@@ -401,9 +416,9 @@ def test_ac7_ac8_ac11_cli_mixed_match_orders_prompt_and_trajectory(tmp_path, mon
     assert set(steps) == {"p1", "p2"}
     assert steps["p1"]["orders"]
     assert not steps["p2"]["orders"]
-    request = json.dumps(client.requests[0], default=lambda obj: obj.model_dump(mode="json"))
+    request = turn_request(client)
     assert "Greedy Bot (P1)" in request
-    for pid, spec in specs.items():
-        name = name_for(pid, spec)
-        assert bare(start["display_names"][pid], pid) == name
-        assert f"{name} ({pid.upper()})" in request
+    labels = {"p1": "Greedy Bot (P1)", "p2": llm_label("p2", specs["p2"], "Hydrogen")}
+    for pid in specs:
+        assert start["display_names"][pid] == labels[pid]
+        assert labels[pid] in request

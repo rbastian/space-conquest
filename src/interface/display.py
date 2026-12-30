@@ -65,11 +65,11 @@ class DisplayManager:
         Returns:
             Display name followed by the seat, for UI presentation
         """
-        return player_display_names(game.controller_specs, game.seed)[player_id]
+        return player_display_names(game.controller_specs, game.seed, game.identities)[player_id]
 
     def seat_names(self, game: Game) -> dict[str, str]:
         """Display name of every seat."""
-        return player_display_names(game.controller_specs, game.seed)
+        return player_display_names(game.controller_specs, game.seed, game.identities)
 
     def _seat_list(self, game: Game, seats) -> str:
         """Names of ``seats`` joined with commas."""

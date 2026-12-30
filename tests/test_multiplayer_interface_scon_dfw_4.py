@@ -144,7 +144,14 @@ def test_tui_hot_seat_message_reaches_recipient_next_turn(monkeypatch):
         game_cli.ControllerAdapter("p3", Quiet()),
     ]
     runner = game_cli.GameOrchestrator(
-        game, seats[0], seats[1], use_tui=True, p3_controller=seats[2], controller_specs=specs
+        game,
+        seats[0],
+        seats[1],
+        use_tui=True,
+        p3_controller=seats[2],
+        controller_specs=specs,
+        # as after Enter at both name prompts (scon-hb2)
+        name_presets={"p1": "Commander", "p2": "Commander"},
     )
 
     async def wait_for(app, pilot, seat, turn):

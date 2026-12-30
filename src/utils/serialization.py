@@ -14,6 +14,7 @@ from ..models.fleet import Fleet
 from ..models.game import Game
 from ..models.player import Player
 from ..models.star import Star
+from ..utils.naming import Identity
 from ..utils.rng import GameRNG
 
 
@@ -107,6 +108,9 @@ def _serialize_game(game: Game) -> dict[str, Any]:
         "drawn_seats": game.drawn_seats,
         "eliminations_last_turn": game.eliminations_last_turn,
         "message_log": [message_to_dict(m) for m in game.message_log],
+        "identities": {
+            seat: {"title": i.title, "name": i.name} for seat, i in game.identities.items()
+        },
     }
 
 
@@ -151,6 +155,9 @@ def _deserialize_game(data: dict[str, Any]) -> Game:
         ships_lost_combat=data.get("ships_lost_combat", dict(seat_zero)),
         ships_lost_hyperspace=data.get("ships_lost_hyperspace", dict(seat_zero)),
         ships_lost_rebellion=data.get("ships_lost_rebellion", dict(seat_zero)),
+        identities={
+            seat: Identity(i["title"], i["name"]) for seat, i in data.get("identities", {}).items()
+        },
     )
 
     for seat, state in data.get("seat_rng_states", {}).items():
