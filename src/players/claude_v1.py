@@ -46,6 +46,7 @@ from .llm_v1_common import Intent as Intent
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TOKENS = 2048
+EFFORT_MAX_TOKENS = 16000
 
 SYSTEM_BLOCKS: list[dict[str, Any]] = [
     {
@@ -99,9 +100,11 @@ class ClaudeV1Player:
         lessons: Sequence[str] | None = None,
         memory: bool = False,
         thoughts: bool = False,
+        effort: str | None = None,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
         self.thoughts = thoughts
+        self.effort = effort
         self.memory = memory
         self._memory = TurnMemory() if memory else None
 
@@ -126,11 +129,17 @@ class ClaudeV1Player:
 
         self._calls: int = 0
         self._errors: int = 0
+        self._truncated = 0
         self._input_tokens: int = 0
         self._cache_creation_input_tokens: int = 0
         self._cache_read_input_tokens: int = 0
         self._output_tokens: int = 0
         self._turn = TurnTelemetry(self.usage_stats())
+
+    def _output_options(self) -> dict[str, Any]:
+        if self.effort is None:
+            return {"max_tokens": DEFAULT_MAX_TOKENS}
+        return {"max_tokens": EFFORT_MAX_TOKENS, "output_config": {"effort": self.effort}}
 
     def _tools_for(self, num_players: int) -> list[dict[str, Any]]:
         tools = [to_anthropic_tool(spec) for spec in tool_specs(self.memory, num_players >= 3)]
@@ -166,7 +175,7 @@ class ClaudeV1Player:
                 with self._turn.time_call():
                     response = self._client.messages.create(
                         model=self.model,
-                        max_tokens=DEFAULT_MAX_TOKENS,
+                        **self._output_options(),
                         system=IDENTITY_SYSTEM_TEXT,
                         messages=[
                             {"role": "user", "content": build_identity_prompt(seat, num_players)}
@@ -174,7 +183,7 @@ class ClaudeV1Player:
                         tools=[to_anthropic_tool(CHOOSE_IDENTITY_SPEC)],
                         tool_choice={"type": "tool", "name": CHOOSE_IDENTITY_SPEC.name},
                     )
-                self._record_usage(getattr(response, "usage", None))
+                self._record_usage(response)
                 self._turn.record_tokens(self.usage_stats())
                 pick = None
                 for block in getattr(response, "content", None) or []:
@@ -199,6 +208,7 @@ class ClaudeV1Player:
         return {
             "calls": self._calls,
             "errors": self._errors,
+            "truncated": self._truncated,
             "input_tokens": self._input_tokens,
             "cache_creation_input_tokens": self._cache_creation_input_tokens,
             "cache_read_input_tokens": self._cache_read_input_tokens,
@@ -207,14 +217,20 @@ class ClaudeV1Player:
 
     def last_turn_meta(self) -> dict[str, Any]:
         """Return the current memory and token totals across this turn's calls."""
-        meta = {"plan": asdict(self.plan), **self._turn.meta(self.thoughts)}
+        meta = {
+            "plan": asdict(self.plan),
+            **self._turn.meta(self.thoughts, self.effort, self._truncated),
+        }
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
         if self._memory is not None:
             meta.update(self._memory.meta())
         return meta
 
-    def _record_usage(self, usage_obj: Any) -> None:
+    def _record_usage(self, response: Any) -> None:
+        if getattr(response, "stop_reason", None) == "max_tokens":
+            self._truncated += 1
+        usage_obj = getattr(response, "usage", None)
         if usage_obj is None:
             return
         self._input_tokens += int(getattr(usage_obj, "input_tokens", 0) or 0)
@@ -275,7 +291,7 @@ class ClaudeV1Player:
                 with self._turn.time_call():
                     response = self._client.messages.create(
                         model=self.model,
-                        max_tokens=DEFAULT_MAX_TOKENS,
+                        **self._output_options(),
                         system=self._system_blocks,
                         messages=request_messages,
                         tools=self._tools,
@@ -294,7 +310,7 @@ class ClaudeV1Player:
                 logger.warning("Anthropic API error on turn %s: %s", obs.turn, exc)
                 return []
 
-            self._record_usage(getattr(response, "usage", None))
+            self._record_usage(response)
             self._turn.record_tokens(self.usage_stats())
 
             content = getattr(response, "content", None)

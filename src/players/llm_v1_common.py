@@ -51,6 +51,7 @@ class TurnTelemetry:
 
     def __init__(self, usage: dict[str, int]) -> None:
         self._start = time.monotonic()
+        self._initial_truncated = usage["truncated"]
         self._previous = {k: v for k, v in usage.items() if k.endswith("_tokens")}
         self._calls: list[dict[str, float]] = []
         self.tools: Counter[str] = Counter()
@@ -80,16 +81,19 @@ class TurnTelemetry:
         if self._seconds < total:
             self._seconds = round(self._seconds + 0.001, 3)
 
-    def meta(self, include_thoughts: bool) -> dict[str, Any]:
+    def meta(self, include_thoughts: bool, effort: str | None, truncated: int) -> dict[str, Any]:
         meta: dict[str, Any] = {
             key: sum(call[key] for call in self._calls) for key in self._previous
         }
         meta.update(
+            truncated=truncated - self._initial_truncated,
             turn_seconds=self._seconds,
             calls=len(self._calls),
             tool_calls=dict(self.tools),
             call_usage=self._calls,
         )
+        if effort is not None:
+            meta["effort"] = effort
         if include_thoughts:
             text = "\n---\n".join(self.thoughts)
             if len(text) > THOUGHTS_CAP:

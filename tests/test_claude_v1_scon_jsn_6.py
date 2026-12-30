@@ -820,6 +820,7 @@ def test_criterion_4_api_error_after_a_tool_round_keeps_earlier_tokens():
     assert player.get_orders(board()) == []
 
     assert player.usage_stats() == {
+        "truncated": 0,
         "calls": 2,
         "errors": 1,
         "input_tokens": 100,
@@ -841,6 +842,7 @@ def test_criterion_4_usage_accumulates_over_all_rounds_and_turns():
     player.get_orders(board(4))
 
     assert player.usage_stats() == {
+        "truncated": 0,
         "calls": 3,
         "errors": 0,
         "input_tokens": 600,

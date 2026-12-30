@@ -655,6 +655,7 @@ def test_criterion_8_usage_stats_sums_tokens_across_calls():
     player.get_orders(board(turn=4))
 
     assert player.usage_stats() == {
+        "truncated": 0,
         "calls": 3,
         "errors": 0,
         "input_tokens": 301,
@@ -674,6 +675,7 @@ def test_criterion_8_missing_usage_fields_count_as_zero():
     player.get_orders(board(turn=5))
 
     assert player.usage_stats() == {
+        "truncated": 0,
         "calls": 3,
         "errors": 0,
         "input_tokens": 9,
@@ -696,6 +698,7 @@ def test_criterion_8_last_turn_meta_has_the_plan_and_this_turns_tokens(monkeypat
     meta = player.last_turn_meta()
 
     assert meta == {
+        "truncated": 0,
         "plan": asdict(player.plan),
         "input_tokens": 12,
         "output_tokens": 5,
@@ -755,6 +758,7 @@ def test_criterion_8_the_arena_prints_the_usage_line(monkeypatch, capsys):
     (line,) = [row for row in capsys.readouterr().out.splitlines() if row.startswith("Usage A:")]
     found = dict(re.findall(r"(\w+)=(\d+)", line))
     assert {key: int(value) for key, value in found.items()} == {
+        "truncated": 0,
         "calls": calls,
         "errors": 0,
         **dict(zip(TOKEN_KEYS, (100 * calls, 10 * calls, 40 * calls, 5 * calls))),

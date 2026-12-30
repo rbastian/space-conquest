@@ -10,7 +10,8 @@ from dataclasses import asdict
 from typing import Any, TypedDict, cast
 
 import openai
-from openai.types.responses import FunctionToolParam, Response, ResponseInputParam, ResponseUsage
+from openai.types.responses import FunctionToolParam, Response, ResponseInputParam
+from openai.types.shared import ReasoningEffort
 from openai.types.shared_params import Reasoning
 
 from ..env.observation import PlayerObservation
@@ -70,9 +71,11 @@ class OpenAIV1Player:
         lessons: Sequence[str] | None = None,
         memory: bool = False,
         thoughts: bool = False,
+        effort: str | None = None,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
         self.thoughts = thoughts
+        self.effort = effort
         self.memory = memory
         self._memory = TurnMemory() if memory else None
         self.model = resolve_model(model)
@@ -93,12 +96,21 @@ class OpenAIV1Player:
         self._usage = {
             "calls": 0,
             "errors": 0,
+            "truncated": 0,
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_input_tokens": 0,
             "reasoning_tokens": 0,
         }
         self._turn = TurnTelemetry(self.usage_stats())
+
+    def _request_options(self, *, naming: bool = False) -> _RequestOptions:
+        reasoning: Reasoning = {}
+        if self.effort is not None:
+            reasoning["effort"] = cast(ReasoningEffort, self.effort)
+        if self.thoughts and (not naming or self.effort is not None):
+            reasoning["summary"] = "auto"
+        return {"reasoning": reasoning} if reasoning else {}
 
     def _tools_for(self, num_players: int) -> list[FunctionToolParam]:
         return [
@@ -143,8 +155,9 @@ class OpenAIV1Player:
                         input=[
                             {"role": "user", "content": build_identity_prompt(seat, num_players)}
                         ],
+                        **self._request_options(naming=True),
                     )
-                self._record_usage(response.usage)
+                self._record_usage(response)
                 self._turn.record_tokens(self.usage_stats())
                 pick = None
                 for item in response.output or []:
@@ -166,14 +179,24 @@ class OpenAIV1Player:
         return self._usage.copy()
 
     def last_turn_meta(self) -> dict[str, Any]:
-        meta = {"plan": asdict(self.plan), **self._turn.meta(self.thoughts)}
+        meta = {
+            "plan": asdict(self.plan),
+            **self._turn.meta(self.thoughts, self.effort, self._usage["truncated"]),
+        }
         if self.lessons is not None:
             meta["lessons_hash"] = lessons_hash(self.lessons)
         if self._memory is not None:
             meta.update(self._memory.meta())
         return meta
 
-    def _record_usage(self, usage: ResponseUsage | None) -> None:
+    def _record_usage(self, response: Response) -> None:
+        if (
+            response.status == "incomplete"
+            and response.incomplete_details is not None
+            and response.incomplete_details.reason == "max_output_tokens"
+        ):
+            self._usage["truncated"] += 1
+        usage = response.usage
         if usage is None:
             return
         self._usage["input_tokens"] += usage.input_tokens
@@ -216,7 +239,7 @@ class OpenAIV1Player:
             self._turn.finish()
 
     def _play_turn(self, obs: PlayerObservation) -> list[Order]:
-        options: _RequestOptions = {"reasoning": {"summary": "auto"}} if self.thoughts else {}
+        options = self._request_options()
         previous_id = None
         inputs: ResponseInputParam = [
             {"role": "user", "content": build_user_message(obs, self.plan, self._memory)}
@@ -234,7 +257,7 @@ class OpenAIV1Player:
                     previous_response_id=previous_id,
                     **options,
                 )
-            self._record_usage(response.usage)
+            self._record_usage(response)
             self._turn.record_tokens(self.usage_stats())
             for item in response.output or []:
                 if item.type == "function_call" and item.name:

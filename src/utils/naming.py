@@ -26,8 +26,6 @@ ADMIRAL_SURNAMES = [
     "Vorel",  # Mysterious, alien
 ]
 
-_V1_SUFFIXES = (":lessons", ":memory")
-
 
 def _providers() -> dict[str, tuple[str, dict[str, str], str]]:
     """Map provider -> (default alias, alias table, word for models outside the table).
@@ -46,9 +44,9 @@ def _providers() -> dict[str, tuple[str, dict[str, str], str]]:
 
 def _model_word(spec: str) -> str:
     """Return the model word of an LLM spec, e.g. 'Opus' for 'claude:v1:opus:memory'."""
-    base = spec
-    while base.endswith(_V1_SUFFIXES):
-        base = base.rpartition(":")[0]
+    from ..players.registry import split_v1_suffixes
+
+    base, _ = split_v1_suffixes(spec)
     provider, _, rest = base.partition(":")
     default, aliases, provider_word = _providers()[provider]
     _, _, model = rest.partition(":")
