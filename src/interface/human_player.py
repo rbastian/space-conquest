@@ -38,6 +38,14 @@ class HumanPlayer:
         outgoing, self._outgoing = self._outgoing, []
         return outgoing
 
+    def ask_identity(self) -> tuple[str, str]:
+        """CONTRACT (scon-hb2, piece prompts): ask this seat's title and name on stdin.
+
+        Prints the title suggestions, then ``Title [Commander]: `` and ``Name: ``.
+        Returns the two raw answers (("", "") for Enter twice; EOF counts as "").
+        """
+        raise NotImplementedError("scon-hb2 prompts")
+
     def show_received_messages(self, game: Game) -> None:
         """Print the messages other seats sent to this seat last turn."""
         for message in messages_delivered(game, self.player_id):

@@ -11,6 +11,7 @@ from .star import Star
 
 if TYPE_CHECKING:
     from ..engine.diplomacy import Message
+    from ..utils.naming import Identity
 
 HomePlacement = Literal["corners", "random"]
 
@@ -71,6 +72,10 @@ class Game:
     eliminations_last_turn: list[dict] = field(default_factory=list)
     # Accepted diplomacy messages, oldest first (src/engine/diplomacy.py).
     message_log: "list[Message]" = field(default_factory=list)
+    # CONTRACT (scon-hb2): seat -> chosen title and name, set by the runner before turn 1
+    # (human and LLM seats only). {} means no identities: names derive from the
+    # controller specs as before. Saved and loaded; never read by the engine.
+    identities: "dict[str, Identity]" = field(default_factory=dict, compare=False)
 
     @property
     def seats(self) -> tuple[str, ...]:

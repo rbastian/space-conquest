@@ -64,6 +64,15 @@ class TUISession:
         self.app.call_later(self.app.begin_turn, deepcopy(game), player_id)
         return self._wait_for_orders()
 
+    def ask_identity(self, seat: str) -> tuple[str, str]:
+        """CONTRACT (scon-hb2, piece prompts): ask ``seat``'s title and name in the app.
+
+        Called from the game thread before turn 1, like human_orders. The terminal panel
+        shows the suggestions and ``Title [Commander]:``, then ``Name:``; an empty Enter
+        is an answer. Returns the two raw answers. Quitting raises KeyboardInterrupt.
+        """
+        raise NotImplementedError("scon-hb2 prompts")
+
     def spectate(self, game: Game, report: str) -> None:
         self.app.call_later(self.app.show_spectator_turn, deepcopy(game), report)
 

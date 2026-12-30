@@ -303,6 +303,50 @@ FINALIZE_TURN_SPEC = ToolSpec(
 TOOL_SPECS = (FIND_ROUTE_SPEC, SIMULATE_COMBAT_SPEC, FINALIZE_TURN_SPEC)
 
 
+# --- CONTRACT (scon-hb2, piece llm): the pre-game naming request -------------------
+# One request per LLM seat before turn 1, separate from the turn loop. Each v1 player
+# implements ``choose_identity(seat, num_players) -> tuple[str, str] | None`` through its
+# own client seam with this tool; see specs/identity_contract.md §3. The raw answer is
+# cleaned and checked by src.utils.naming.llm_identity, not here.
+
+CHOOSE_IDENTITY_SPEC = ToolSpec(
+    name="choose_identity",
+    description="Choose the title and the name you will be known by for this whole game.",
+    schema={
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "Your title, e.g. Emperor or Fleet Commander (at most 24 characters).",
+            },
+            "name": {
+                "type": "string",
+                "description": "A name you make up (at most 24 characters).",
+            },
+        },
+        "required": ["title", "name"],
+    },
+)
+
+
+def build_identity_prompt(seat: str, num_players: int) -> str:
+    """The user prompt of the naming request for ``seat`` in a ``num_players`` game.
+
+    Lists naming.TITLE_SUGGESTIONS, states the 24-character cap of each part, asks for
+    one choose_identity call, and never mentions another seat's pick.
+    """
+    raise NotImplementedError("scon-hb2 llm")
+
+
+def parse_identity_payload(payload: Any) -> tuple[str, str] | None:
+    """Raw (title, name) from a choose_identity tool input, or None if not usable.
+
+    A dict whose ``title``/``name`` are strings (a missing key counts as "") gives the
+    pair unchanged (no trimming); anything else, or a non-string value, gives None.
+    """
+    raise NotImplementedError("scon-hb2 llm")
+
+
 LOG_CAP = 16_000
 LOG_TRIM_TARGET = 12_000
 NOTES_CAP = 4_000

@@ -137,6 +137,14 @@ class GeminiV1Player:
         if self._owns_client and callable(close):
             close()
 
+    def choose_identity(self, seat: str, num_players: int) -> tuple[str, str] | None:
+        """CONTRACT (scon-hb2, piece llm): one pre-game choose_identity request.
+
+        Returns the raw (title, name) answer, or None on any failure; never raises.
+        Counts in usage_stats(); last_turn_meta() then describes this call alone.
+        """
+        raise NotImplementedError("scon-hb2 llm")
+
     def usage_stats(self) -> dict[str, int]:
         return self._usage.copy()
 
