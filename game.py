@@ -83,6 +83,8 @@ class GameOrchestrator:
         p4_controller=None,
         trajectory_path: Path | None = None,
         controller_specs: dict[str, str] | None = None,
+        name_presets: dict[str, str] | None = None,
+        choose_identities: bool = True,
     ):
         """Initialize game orchestrator.
 
@@ -93,7 +95,15 @@ class GameOrchestrator:
             p3_controller: Controller for player 3 (3-4 seat games), else None
             p4_controller: Controller for player 4 (4 seat games), else None
             use_tui: Run interactive seats together in one Textual app
+            name_presets: CONTRACT (scon-hb2, piece runner): seat -> raw --pN-name text;
+                those seats are neither prompted nor asked.
+            choose_identities: CONTRACT (scon-hb2): True for a new game - before
+                match_start and turn 1 every human and LLM seat picks an identity
+                (naming.resolve_identities), stored on game.identities and logged.
+                False (a loaded game) keeps game.identities as saved, no requests.
         """
+        self.name_presets = dict(name_presets or {})
+        self.choose_identities = choose_identities
         self.trajectory_path = trajectory_path
         self.controller_specs = controller_specs or dict.fromkeys(game.seats, "human")
         self.game = game
