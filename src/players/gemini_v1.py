@@ -19,18 +19,22 @@ from ..learn.lessons import lessons_hash
 from ..models.order import Order
 from .gemini_common import DEFAULT_MODEL_ALIAS, resolve_model
 from .llm_v1_common import (
+    CHOOSE_IDENTITY_SPEC,
     DEFAULT_TOOL_ROUNDS,
     FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
     FINALIZE_TURN_SPEC,
+    IDENTITY_SYSTEM_TEXT,
     FatalProviderError,
     FinalizedTurn,
     OutgoingMessage,
     Plan,
     TurnMemory,
     TurnTelemetry,
+    build_identity_prompt,
     build_system_prompt,
     build_user_message,
+    parse_identity_payload,
     prune_expired_intents,
     run_tool,
     to_gemini_tool,
@@ -143,7 +147,56 @@ class GeminiV1Player:
         Returns the raw (title, name) answer, or None on any failure; never raises.
         Counts in usage_stats(); last_turn_meta() then describes this call alone.
         """
-        raise NotImplementedError("scon-hb2 llm")
+        self._turn = TurnTelemetry(self.usage_stats())
+        self._usage["calls"] += 1
+        try:
+            try:
+                config = types.GenerateContentConfig(
+                    http_options=self._config.http_options,
+                    system_instruction=IDENTITY_SYSTEM_TEXT,
+                    tools=[
+                        types.Tool(function_declarations=[to_gemini_tool(CHOOSE_IDENTITY_SPEC)])
+                    ],
+                    tool_config=types.ToolConfig(
+                        function_calling_config=types.FunctionCallingConfig(
+                            mode=types.FunctionCallingConfigMode.ANY,
+                            allowed_function_names=[CHOOSE_IDENTITY_SPEC.name],
+                        )
+                    ),
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                )
+                with self._turn.time_call():
+                    response = self._client.models.generate_content(
+                        model=self.model,
+                        contents=[
+                            types.Content(
+                                role="user",
+                                parts=[types.Part(text=build_identity_prompt(seat, num_players))],
+                            )
+                        ],
+                        config=config,
+                    )
+                self._record_usage(getattr(response, "usage_metadata", None))
+                self._turn.record_tokens(self.usage_stats())
+                pick = None
+                candidates = response.candidates or []
+                content = candidates[0].content if candidates else None
+                parts = (content.parts if content else None) or []
+                for part in parts:
+                    call = part.function_call
+                    if call is None or not call.name:
+                        continue
+                    self._turn.tools[call.name] += 1
+                    if pick is None and call.name == CHOOSE_IDENTITY_SPEC.name:
+                        pick = parse_identity_payload(call.args)
+            except Exception as exc:
+                logger.warning("choose_identity failed for %s: %s", seat, exc)
+                pick = None
+            if pick is None:
+                self._usage["errors"] += 1
+            return pick
+        finally:
+            self._turn.finish()
 
     def usage_stats(self) -> dict[str, int]:
         return self._usage.copy()

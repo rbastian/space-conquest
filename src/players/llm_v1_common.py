@@ -335,7 +335,22 @@ def build_identity_prompt(seat: str, num_players: int) -> str:
     Lists naming.TITLE_SUGGESTIONS, states the 24-character cap of each part, asks for
     one choose_identity call, and never mentions another seat's pick.
     """
-    raise NotImplementedError("scon-hb2 llm")
+    from ..utils.naming import IDENTITY_PART_CAP, TITLE_SUGGESTIONS
+
+    _ = (seat, num_players)
+    titles = ", ".join(TITLE_SUGGESTIONS)
+    return (
+        "Before the game starts, choose the title and the name you will be known by.\n"
+        f"Title suggestions: {titles}. You may use one of these or make up your own.\n"
+        f"Make up a name. The title and the name are each at most {IDENTITY_PART_CAP} "
+        "characters.\n"
+        f"Call the {CHOOSE_IDENTITY_SPEC.name} tool exactly once with your title and name."
+    )
+
+
+IDENTITY_SYSTEM_TEXT = (
+    "You are a player in a space strategy game. Answer only by calling the tool you are given."
+)
 
 
 def parse_identity_payload(payload: Any) -> tuple[str, str] | None:
@@ -344,7 +359,13 @@ def parse_identity_payload(payload: Any) -> tuple[str, str] | None:
     A dict whose ``title``/``name`` are strings (a missing key counts as "") gives the
     pair unchanged (no trimming); anything else, or a non-string value, gives None.
     """
-    raise NotImplementedError("scon-hb2 llm")
+    if not isinstance(payload, dict):
+        return None
+    title = payload.get("title", "")
+    name = payload.get("name", "")
+    if not isinstance(title, str) or not isinstance(name, str):
+        return None
+    return title, name
 
 
 LOG_CAP = 16_000

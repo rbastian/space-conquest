@@ -15,10 +15,12 @@ from ..learn.lessons import lessons_hash
 from ..models.order import Order
 from .claude_common import resolve_model
 from .llm_v1_common import (
+    CHOOSE_IDENTITY_SPEC,
     DEFAULT_TOOL_ROUNDS,
     FATAL_HTTP_STATUSES,
     FINALIZE_NUDGE,
     FINALIZE_TURN_SPEC,
+    IDENTITY_SYSTEM_TEXT,
     SYSTEM_PROMPT,
     TOOL_SPECS,
     FatalProviderError,
@@ -27,8 +29,10 @@ from .llm_v1_common import (
     Plan,
     TurnMemory,
     TurnTelemetry,
+    build_identity_prompt,
     build_system_prompt,
     build_user_message_parts,
+    parse_identity_payload,
     prune_expired_intents,
     run_tool,
     to_anthropic_tool,
@@ -155,7 +159,40 @@ class ClaudeV1Player:
         Returns the raw (title, name) answer, or None on any failure; never raises.
         Counts in usage_stats(); last_turn_meta() then describes this call alone.
         """
-        raise NotImplementedError("scon-hb2 llm")
+        self._turn = TurnTelemetry(self.usage_stats())
+        self._calls += 1
+        try:
+            try:
+                with self._turn.time_call():
+                    response = self._client.messages.create(
+                        model=self.model,
+                        max_tokens=DEFAULT_MAX_TOKENS,
+                        system=IDENTITY_SYSTEM_TEXT,
+                        messages=[
+                            {"role": "user", "content": build_identity_prompt(seat, num_players)}
+                        ],
+                        tools=[to_anthropic_tool(CHOOSE_IDENTITY_SPEC)],
+                        tool_choice={"type": "tool", "name": CHOOSE_IDENTITY_SPEC.name},
+                    )
+                self._record_usage(getattr(response, "usage", None))
+                self._turn.record_tokens(self.usage_stats())
+                pick = None
+                for block in getattr(response, "content", None) or []:
+                    if _block_attr(block, "type") != "tool_use":
+                        continue
+                    name = _block_attr(block, "name")
+                    if isinstance(name, str):
+                        self._turn.tools[name] += 1
+                    if pick is None and name == CHOOSE_IDENTITY_SPEC.name:
+                        pick = parse_identity_payload(_block_attr(block, "input"))
+            except Exception as exc:
+                logger.warning("choose_identity failed for %s: %s", seat, exc)
+                pick = None
+            if pick is None:
+                self._errors += 1
+            return pick
+        finally:
+            self._turn.finish()
 
     def usage_stats(self) -> dict[str, int]:
         """Return cumulative API call, error, and token telemetry across all tool rounds."""
