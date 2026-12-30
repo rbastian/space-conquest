@@ -984,6 +984,14 @@ class DisplayManager:
         else:
             return f"(They lost {winner_losses} {ship_word})"
 
+    @staticmethod
+    def _owner_before_battle(event: "CombatEvent", game: Game) -> str | None:
+        """Seat holding the star before the battle there began (first duel's holder)."""
+        for d in game.combats_last_turn:
+            if d.get("star_id") == event.star_id:
+                return d.get("control_before")
+        return event.control_before
+
     def _format_multiplayer_duel(self, event: "CombatEvent", game: Game) -> str:
         """Report both sides of a duel, including those the observer sat out."""
         names = self.seat_names(game)
@@ -998,7 +1006,11 @@ class DisplayManager:
             result = f"{attacker} and {defender} destroyed each other."
 
         if event.last_duel and event.control_after is not None:
-            result += f" {names[event.control_after]} now controls {event.star_id}!"
+            holder = names[event.control_after]
+            if self._owner_before_battle(event, game) == event.control_after:
+                result += f" {holder} holds {event.star_id}."
+            else:
+                result += f" {holder} now controls {event.star_id}!"
         return f"{REPORT_EMOJIS['combat']} At {event.star_name}, {result}"
 
     def _format_combat_narrative(
