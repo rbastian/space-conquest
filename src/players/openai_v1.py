@@ -70,9 +70,11 @@ class OpenAIV1Player:
         lessons: Sequence[str] | None = None,
         memory: bool = False,
         thoughts: bool = False,
+        effort: str | None = None,
     ) -> None:
         validate_tool_rounds(max_tool_rounds)
         self.thoughts = thoughts
+        self.effort = effort
         self.memory = memory
         self._memory = TurnMemory() if memory else None
         self.model = resolve_model(model)
