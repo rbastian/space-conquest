@@ -279,3 +279,34 @@ def test_ac5_two_seat_npc_battle_preserves_both_duels_and_reports():
         "Turn 11: combat J p1 3->0 vs p2 4->2 winner defender control changed; "
         "combat J p2 2->0 vs npc 2->0 winner None control changed; orders none"
     )
+
+
+# --- scon-47r: "holds" vs "now controls" -----------------------------------------
+
+
+def _texts(game):
+    _, events = process_combat(game)
+    game.combats_last_turn = [dataclasses.asdict(e) for e in events]
+    return [DisplayManager()._format_combat_narrative(e, "p1", game) for e in events]
+
+
+def test_47r_holder_keeps_star_says_holds():
+    texts = _texts(_held_game())
+    assert texts[-1].endswith("holds W.")
+    assert "now controls" not in texts[-1]
+
+
+def test_47r_earlier_duels_say_nothing_about_control():
+    texts = _texts(_held_game())
+    assert "controls" not in texts[0] and "holds" not in texts[0]
+
+
+def test_47r_attacker_taking_held_star_now_controls():
+    game = _game([_star("W", "p1", 0, {"p1": 3, "p2": 20})])
+    assert _texts(game)[-1].endswith("now controls W!")
+
+
+def test_47r_attacker_taking_empty_star_now_controls():
+    game = _game([_star("W", None, 0, {"p2": 20})])
+    game.stars[0].stationed_ships["p3"] = 2
+    assert _texts(game)[-1].endswith("now controls W!")
