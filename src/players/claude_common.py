@@ -11,6 +11,12 @@ MODEL_ALIASES: dict[str, str] = {
 }
 
 
+THINKING_OFF_MODE: dict[str, str] = {
+    "claude-sonnet-5-5": "between_tools",
+    "claude-haiku-4-5": "disabled",
+}
+
+
 def resolve_model(model: str) -> str:
     """Resolve a short Claude model alias (`haiku`, `sonnet`, `opus`) or pass through a model ID."""
     if not isinstance(model, str) or not model.strip():

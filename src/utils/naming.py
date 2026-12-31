@@ -255,10 +255,12 @@ def resolve_identities(
         specs: seat -> controller spec, in seat order.
         seed: game seed, for the LLM fallback surname.
         controllers: seat -> controller of LLM seats; ``choose_identity(seat, n)`` is
-            called once per LLM seat that has it (exceptions count as None).
+            called once per LLM seat that has it (nonfatal exceptions count as None).
         ask_human: seat -> raw (title, name) answers of a human seat; None means defaults.
         preset: seat -> raw --pN-name text; such seats are neither prompted nor asked.
     """
+    from ..players.llm_v1_common import FatalProviderError
+
     controllers = controllers or {}
     preset = preset or {}
     chosen: dict[str, Identity] = {}
@@ -279,6 +281,8 @@ def resolve_identities(
             if callable(ask):
                 try:
                     pick = ask(seat, len(specs))
+                except FatalProviderError:
+                    raise
                 except Exception:
                     pick = None
                 hook = getattr(controller, "last_turn_meta", None)

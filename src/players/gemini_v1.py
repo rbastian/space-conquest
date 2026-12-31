@@ -125,7 +125,9 @@ class GeminiV1Player:
             ],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
-        if self.thoughts or self.effort is not None:
+        if self.effort == "none":
+            config.thinking_config = types.ThinkingConfig(thinking_budget=0)
+        elif self.thoughts or self.effort is not None:
             thinking = types.ThinkingConfig()
             if self.thoughts:
                 thinking.include_thoughts = True
@@ -149,10 +151,17 @@ class GeminiV1Player:
         if self._owns_client and callable(close):
             close()
 
+    def _check_budget_rejection(self, exc: Exception) -> None:
+        if self.effort == "none" and isinstance(exc, errors.APIError) and exc.code == 400:
+            details = str(exc).lower()
+            if "thinking" in details or "budget" in details:
+                raise FatalProviderError(f"{self.model} cannot turn thinking off: {exc}") from exc
+
     def choose_identity(self, seat: str, num_players: int) -> tuple[str, str] | None:
         """CONTRACT (scon-hb2, piece llm): one pre-game choose_identity request.
 
-        Returns the raw (title, name) answer, or None on any failure; never raises.
+        Returns the raw (title, name) answer, or None on ordinary failures.
+        A rejected zero thinking budget aborts the game.
         Counts in usage_stats(); last_turn_meta() then describes this call alone.
         """
         self._turn = TurnTelemetry(self.usage_stats())
@@ -200,8 +209,10 @@ class GeminiV1Player:
                     if pick is None and call.name == CHOOSE_IDENTITY_SPEC.name:
                         pick = parse_identity_payload(call.args)
             except Exception as exc:
+                self._usage["errors"] += 1
+                self._check_budget_rejection(exc)
                 logger.warning("choose_identity failed for %s: %s", seat, exc)
-                pick = None
+                return None
             if pick is None:
                 self._usage["errors"] += 1
             return pick
@@ -252,6 +263,7 @@ class GeminiV1Player:
                 RecursionError,
             ) as exc:
                 self._usage["errors"] += 1
+                self._check_budget_rejection(exc)
                 if isinstance(exc, errors.APIError) and _is_fatal(exc):
                     raise FatalProviderError(
                         f"gemini:v1 fatal API error on turn {obs.turn}: {exc}"

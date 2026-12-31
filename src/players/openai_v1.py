@@ -108,7 +108,7 @@ class OpenAIV1Player:
         reasoning: Reasoning = {}
         if self.effort is not None:
             reasoning["effort"] = cast(ReasoningEffort, self.effort)
-        if self.thoughts and (not naming or self.effort is not None):
+        if self.thoughts and self.effort != "none" and (not naming or self.effort is not None):
             reasoning["summary"] = "auto"
         return {"reasoning": reasoning} if reasoning else {}
 

@@ -132,7 +132,6 @@ def assert_rejected(spec: str, provider: str | None = None) -> None:
 @pytest.mark.parametrize(
     ("provider", "level"),
     [(p, lv) for p in PROVIDERS for lv in ALL_LEVELS if lv not in LEVELS[p]]
-    + [("openai", "none")]
     + [(p, bad) for p in PROVIDERS for bad in ("Low", "HIGH", "ultra", "1")],
 )
 def test_criterion_2_unsupported_or_unknown_level_names_spec_and_valid_levels(provider, level):
