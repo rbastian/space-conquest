@@ -12,9 +12,9 @@ HUMAN_SPEC = "human"
 V1_SUFFIXES = (":lessons", ":memory", ":thoughts")
 
 EFFORT_LEVELS = {
-    "claude": ("low", "medium", "high", "xhigh", "max"),
-    "gemini": ("minimal", "low", "medium", "high", "xhigh"),
-    "openai": ("minimal", "low", "medium", "high", "xhigh", "max"),
+    "claude": ("none", "low", "medium", "high", "xhigh", "max"),
+    "gemini": ("none", "minimal", "low", "medium", "high", "xhigh"),
+    "openai": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
 }
 
 ControllerBuilder = Callable[[str, int], Controller]

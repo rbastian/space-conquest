@@ -13,7 +13,7 @@ import anthropic
 from ..env.observation import PlayerObservation
 from ..learn.lessons import lessons_hash
 from ..models.order import Order
-from .claude_common import resolve_model
+from .claude_common import THINKING_OFF_MODE, resolve_model
 from .llm_v1_common import (
     CHOOSE_IDENTITY_SPEC,
     DEFAULT_TOOL_ROUNDS,
@@ -109,6 +109,8 @@ class ClaudeV1Player:
         self._memory = TurnMemory() if memory else None
 
         self.model: str = resolve_model(model)
+        if effort == "none" and self.model not in THINKING_OFF_MODE:
+            raise ValueError(f"{self.model} cannot turn thinking off")
         self.max_tool_rounds: int = max_tool_rounds
         self.plan: Plan = Plan()
         self.lessons: list[str] | None = None if lessons is None else list(lessons)
@@ -139,6 +141,12 @@ class ClaudeV1Player:
     def _output_options(self) -> dict[str, Any]:
         if self.effort is None:
             return {"max_tokens": DEFAULT_MAX_TOKENS}
+        if self.effort == "none":
+            mode = THINKING_OFF_MODE[self.model]
+            options: dict[str, Any] = {"max_tokens": DEFAULT_MAX_TOKENS, "thinking": {"type": mode}}
+            if mode == "between_tools":
+                options["output_config"] = {"effort": "low"}
+            return options
         return {"max_tokens": EFFORT_MAX_TOKENS, "output_config": {"effort": self.effort}}
 
     def _tools_for(self, num_players: int) -> list[dict[str, Any]]:
