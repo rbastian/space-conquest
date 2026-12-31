@@ -45,6 +45,7 @@ class HumanPlayer:
         Prints the title suggestions, then ``Title [Commander]: `` and ``Name: ``.
         Returns the two raw answers (("", "") for Enter twice; EOF counts as "").
         """
+        print(f"Seat {self.player_id.upper()}: choose your title and name.")
         print("Title suggestions: " + ", ".join(TITLE_SUGGESTIONS))
         return (self._ask("Title [Commander]: "), self._ask("Name: "))
 
