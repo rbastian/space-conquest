@@ -111,15 +111,14 @@ def player_display_names(
 ) -> dict[str, str]:
     """Return the labelled display name of every seat, e.g. {'p1': 'Admiral Hydrogen Vex (P1)'}.
 
-    CONTRACT (scon-hb2, piece core): a seat with an entry in ``identities`` gets
-    ``identity_label(seat, spec, identities[seat])``; every other seat (bots, games
-    without identities) keeps today's label.
+    Bots always use their controller name, even if a loaded game has a saved
+    identity for the seat. Other seats use their identity when available.
     """
     identities = identities or {}
     return {
         seat: (
             identity_label(seat, spec, identities[seat])
-            if seat in identities
+            if seat in identities and not spec.startswith("bot:")
             else player_label(seat, get_player_display_name(seat, spec, seed))
         )
         for seat, spec in controllers.items()
