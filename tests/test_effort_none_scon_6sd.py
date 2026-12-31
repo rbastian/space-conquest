@@ -102,7 +102,9 @@ def test_criterion_2_claude_model_missing_from_table_is_rejected(spec, model):
 
 
 def test_criterion_2_opus_still_accepts_other_levels():
-    assert create_controller("claude:v1:opus:effort=high").effort == "high"  # type: ignore[attr-defined]
+    player = create_controller("claude:v1:opus:effort=high")
+    assert isinstance(player, ClaudeV1Player)
+    assert player.effort == "high"
 
 
 @pytest.mark.parametrize(
