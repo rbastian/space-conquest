@@ -192,3 +192,9 @@ def test_tui_turn_header_and_message_line_show_labels_literally(labels):
     assert 'Message from Emperor Vale [Sonnet] (P2) to you: "beware of p3"' in text
     assert "(p2)" not in text
     assert "Fleet Commander Rex [the bold] (P1) status" in text
+
+
+def test_text_identity_prompt_names_the_seat_scon_387(monkeypatch, capsys):
+    monkeypatch.setattr(builtins, "input", lambda prompt="": "")
+    HumanPlayer("p2").ask_identity()
+    assert "Seat P2: choose your title and name." in capsys.readouterr().out
