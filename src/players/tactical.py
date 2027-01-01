@@ -6,7 +6,6 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..engine.seats import board_size
 from ..env.observation import ObservedStar, PlayerObservation
 from ..utils.constants import (
     GRID_X,
@@ -215,8 +214,8 @@ def _infer_opposite_corner(
 
 
 def _unclaimed_corners(obs: PlayerObservation) -> set[tuple[int, int]]:
-    width, height, _ = board_size(len(obs.seats))
-    corners = [(x, y) for x in (0, width - 1) for y in (0, height - 1)]
+    # Both three- and four-seat games use the same 14x12 grid.
+    corners = ((0, 0), (0, 11), (13, 0), (13, 11))
     # A discovered home still accounts for its corner even if it turned neutral.
     claimed = {
         min(corners, key=lambda c: chebyshev_distance(star.x, star.y, *c))
