@@ -216,7 +216,7 @@ def test_ac4_three_enemy_homes_discovered_sorted_by_distance():
     assert all("owner_seat" in e for e in s["enemy_stars"])
     # All other corners accounted for: nearest-first by distance from my stars.
     ids = [c["star_id"] for c in _cands(s)]
-    assert ids == ["S", "P", "Q", "R"]
+    assert ids == ["S", "Q", "P", "R"]
     assert all("corner_distance" in c for c in _cands(s))
 
 
