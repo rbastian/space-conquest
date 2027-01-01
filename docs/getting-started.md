@@ -62,6 +62,14 @@ uv run uvicorn src.server.main:app --host 0.0.0.0 --port 8000
 
 5. **Victory**: Capture the opponent's home star to win!
 
+### Fleets and hyperspace
+
+Fleets move 1 parsec a turn. Hyperspace loss is all-or-nothing per fleet, and the
+chance grows with jump distance (2% at d=1, 16% at d=4). Orders placed in the same
+turn with the same origin and destination merge into one fleet with one roll, so
+splitting a strike into several orders on one route does not spread the risk. To
+spread risk, use different routes or send on different turns.
+
 ## API Endpoints
 
 ### Create Game

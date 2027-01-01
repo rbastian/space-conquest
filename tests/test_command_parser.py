@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.interface.command_parser import CommandParser
+from src.interface.command_parser import CommandParser, ErrorType, OrderParseError
 
 
 def test_parse_move_pattern():
@@ -73,11 +73,27 @@ def test_parse_case_insensitive():
 
 
 def test_parse_pass_command():
-    """Test that 'pass' returns None."""
+    """'pass' is no longer a command: it is an unknown command."""
     parser = CommandParser()
 
-    order = parser.parse("pass")
-    assert order is None
+    with pytest.raises(OrderParseError) as exc:
+        parser.parse("pass")
+    assert exc.value.error_type == ErrorType.UNKNOWN_COMMAND
+
+
+def test_rules_prompt_explains_fleet_merging():
+    from src.players.llm_v1_common import SYSTEM_PROMPT
+
+    assert (
+        "- Fleet Merging: Orders placed in the same turn with the same origin and destination travel as one fleet and make one hyperspace roll"
+        in SYSTEM_PROMPT
+    )
+    assert "does not spread the risk" in SYSTEM_PROMPT
+    assert (
+        SYSTEM_PROMPT.index("Hyperspace Risk")
+        < SYSTEM_PROMPT.index("Fleet Merging")
+        < SYSTEM_PROMPT.index("Fog of War")
+    )
 
 
 def test_parse_done_command():

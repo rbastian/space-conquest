@@ -334,7 +334,6 @@ class TestValidOrdersParsing:
         assert self.parser.parse("done") is None
         assert self.parser.parse("list") is None
         assert self.parser.parse("clear") is None
-        assert self.parser.parse("pass") is None
 
 
 class TestEdgeCases:

@@ -70,7 +70,6 @@ class CommandParser:
         - "<num> from <star> to <star>"
 
         Special commands (return None):
-        - "pass" (no moves)
         - "done" (end turn)
         - "help"
         - "status"
@@ -89,7 +88,7 @@ class CommandParser:
 
         # Check for special commands (these are handled by HumanPlayer)
         # Return None for commands that shouldn't be parsed as orders
-        if cmd in ("pass", "done", "end", "list", "ls", "clear", "reset"):
+        if cmd in ("done", "end", "list", "ls", "clear", "reset"):
             return None  # Signal special command (not an order)
 
         if cmd in ("help", "h", "?"):
@@ -129,7 +128,6 @@ class CommandParser:
                 "st",
                 "exit",
                 "q",
-                "pass",
             ]
 
             # If first word is not recognized at all, it's unknown command
