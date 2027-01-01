@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from ..engine.diplomacy import BROADCAST, OutgoingMessage
+from ..engine.seats import board_size
 from ..env.observation import (
     ObservedStar,
     PlayerObservation,
@@ -115,9 +116,11 @@ messages against what you observe."""
 def build_system_prompt(
     lessons: Sequence[str] | None, *, memory: bool = False, num_players: int = 2
 ) -> str:
-    """Return ``SYSTEM_PROMPT``, followed by the lessons section when there are lessons."""
+    """Append lessons, memory instructions and diplomacy to the seat-specific rules."""
+    prompt = _multiplayer_rules(num_players) if num_players >= 3 else SYSTEM_PROMPT
     section = format_lessons_section(lessons or [])
-    prompt = f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
+    if section:
+        prompt += f"\n\n{section}"
     if memory:
         prompt += (
             "\n\nMemory contains past observations, orders and your notes, which you can "
@@ -166,6 +169,51 @@ Tools & Turn Workflow:
 - `simulate_combat(attacker_ships, defender_ships)`: Compute exact combat outcome (`winner`, `attacker_losses`, `defender_losses`, `attacker_survivors`, `defender_survivors`).
 - `finalize_turn(orders, plan)`: Submit your turn's `orders` and updated persistent `plan` (`strategy`, `threats`, and `intents` with `action`, `expires_turn`, `reason`). If `finalize_turn` returns hard legality errors (unknown star, unowned origin, non-positive ships, self-move, or over-commitment), fix them and call `finalize_turn` again within the turn's tool round budget. Always end your turn by calling `finalize_turn`, even if your orders are empty.\
 """
+
+
+def _multiplayer_rules(num_players: int) -> str:
+    """Override only the seat-dependent bullets, keeping shared rules verbatim."""
+    width, height, stars = board_size(num_players)
+    last = chr(ord("A") + stars - 1)
+    bullets = {
+        "- Map": (
+            f"- Map: {width}x{height} Chebyshev grid (`distance = max(|x1 - x2|, |y1 - y2|)`) "
+            f"with {stars} stars (`A` through `{last}`). With corner placement, each seat's "
+            "Home Star starts in a different corner region."
+        ),
+        "- Victory": (
+            "- Victory: A seat is eliminated when another seat wins combat at its Home Star. "
+            "The captor keeps the Home Star. If play continues, the eliminated seat's other "
+            "stars turn neutral, their garrisons stay as NPC defenders, and its fleets are removed. "
+            "The last seat standing wins. If every remaining seat falls in the same turn, "
+            "the game is a draw. Matches cap at 150 turns."
+        ),
+        "- `enemy_home`": (
+            "- `enemy_homes`: Discovered Home Stars owned by living opponents, each with `star_id` and "
+            "`owner_seat`, nearest to your controlled stars first. Empty if none are known."
+        ),
+        "- `enemy_stars`": (
+            "- `enemy_stars`: Visited opponent stars with coordinates, `owner_seat`, `base_ru`, `is_home`, "
+            "and `distance` from your nearest controlled star."
+        ),
+        "- `enemy_home_candidates`": (
+            "- `enemy_home_candidates`: Unvisited stars ranked by `corner_distance` to the nearest corner excluding "
+            "your home corner and those of discovered homes. If no corners remain or homes "
+            "are placed randomly, `corner_distance` is null and candidates are ranked "
+            "nearest to your controlled stars first."
+        ),
+    }
+    lines = [
+        f"You are playing Space Conquest, a {num_players}-player simultaneous-turn 4X strategy game."
+    ]
+    for line in SYSTEM_PROMPT.splitlines()[1:]:
+        label = line.partition(":")[0]
+        if label == "- Fog of War & Legality":
+            line = line.replace(
+                '`"opponent"`', '`"opponent"` with `owner_seat` identifying the owning seat'
+            )
+        lines.append(bullets.get(label, line))
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)
