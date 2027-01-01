@@ -73,7 +73,7 @@ from tests import test_gemini_v1_scon_h19 as ge
 from tests import test_openai_v1_scon_6j7 as oa
 
 BULLETS = ["Keep enough ships at home to beat the largest visible enemy stack.", "Scout first."]
-SYSTEM_PROMPT_SHA = "3ad072ba67dc303074ad03e12049380624e1ac83999a04eaca0a136361cc854a"
+SYSTEM_PROMPT_SHA = "37aa032a5983b890444c3261a1dc5ab244c3de110c8502dec4de9059fa7f7bc2"
 TOOL_SPECS_SHA = "79f61b04b550f8818c4803708a210e6df06b5154ab8bc95346c95d5637754f7e"
 LOG_CAP = 16_000
 NOTES_CAP = 4_000
