@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..engine.seats import board_size
 from ..env.observation import ObservedStar, PlayerObservation
 from ..utils.constants import (
     GRID_X,
@@ -213,6 +214,18 @@ def _infer_opposite_corner(
     return corner_b if dist_a <= dist_b else corner_a
 
 
+def _unclaimed_corners(obs: PlayerObservation) -> set[tuple[int, int]]:
+    width, height, _ = board_size(len(obs.seats))
+    corners = [(x, y) for x in (0, width - 1) for y in (0, height - 1)]
+    # A discovered home still accounts for its corner even if it turned neutral.
+    claimed = {
+        min(corners, key=lambda c: chebyshev_distance(star.x, star.y, *c))
+        for star in obs.stars
+        if star.id == obs.home_star or (star.visited and star.is_home)
+    }
+    return set(corners) - claimed
+
+
 def _nearest_anchor_distance(
     target: ObservedStar,
     anchors: list[ObservedStar],
@@ -257,15 +270,7 @@ def compute_tactical_summary(obs: PlayerObservation) -> dict[str, Any]:
             }
         )
 
-    discovered_enemy_home = next(
-        (
-            s.id
-            for s in obs.stars
-            if s.visited and s.is_home and s.owner != "me" and s.id != obs.home_star
-        ),
-        None,
-    )
-
+    multiplayer = len(obs.seats) > 2
     enemy_stars_raw = [s for s in obs.stars if s.visited and s.owner == "opponent"]
     enemy_stars: list[dict[str, Any]] = []
     for star in sorted(
@@ -284,6 +289,26 @@ def compute_tactical_summary(obs: PlayerObservation) -> dict[str, Any]:
                 "nearest_controlled_star": nearest_id,
             }
         )
+        if multiplayer:
+            enemy_stars[-1]["owner_seat"] = star.owner_seat
+
+    if multiplayer:
+        enemy_homes = [
+            {"star_id": enemy["star_id"], "owner_seat": enemy["owner_seat"]}
+            for enemy in enemy_stars
+            if enemy["is_home"] and enemy["owner_seat"] not in obs.eliminated
+        ]
+        home_fields = {"enemy_homes": enemy_homes}
+    else:
+        discovered_enemy_home = next(
+            (
+                s.id
+                for s in obs.stars
+                if s.visited and s.is_home and s.owner != "me" and s.id != obs.home_star
+            ),
+            None,
+        )
+        home_fields = {"enemy_home": discovered_enemy_home}
 
     npc_raw = [s for s in obs.stars if s.visited and s.owner == "npc"]
     npc_scored: list[tuple[float, int, int, str, dict[str, Any]]] = []
@@ -332,17 +357,20 @@ def compute_tactical_summary(obs: PlayerObservation) -> dict[str, Any]:
     expansion_scored.sort(key=lambda item: item[:2])
     expansion_candidates = [item[2] for item in expansion_scored]
 
-    opp_corner = (
-        _infer_opposite_corner(obs, stars_by_id) if obs.home_placement == "corners" else None
-    )
+    corners = set()
+    if obs.home_placement == "corners":
+        corners = (
+            _unclaimed_corners(obs) if multiplayer else {_infer_opposite_corner(obs, stars_by_id)}
+        )
+    corner_key = "corner_distance" if multiplayer else "opposite_corner_distance"
     home_cand_scored: list[tuple[int, int, str, dict[str, Any]]] = []
     for star in unvisited:
-        if opp_corner is None:
+        if obs.home_placement == "random":
             if home_anchor is None or star_distance(home_anchor, star) < RANDOM_HOME_MIN_DISTANCE:
                 continue
-            corner_dist = None
-        else:
-            corner_dist = chebyshev_distance(star.x, star.y, *opp_corner)
+        corner_dist = min(
+            (chebyshev_distance(star.x, star.y, *corner) for corner in corners), default=None
+        )
         dist, nearest_id = _nearest_anchor_distance(star, anchors)
         home_cand_scored.append(
             (
@@ -353,7 +381,7 @@ def compute_tactical_summary(obs: PlayerObservation) -> dict[str, Any]:
                     "star_id": star.id,
                     "x": star.x,
                     "y": star.y,
-                    "opposite_corner_distance": corner_dist,
+                    corner_key: corner_dist,
                     "distance": dist,
                     "nearest_controlled_star": nearest_id,
                 },
@@ -364,7 +392,7 @@ def compute_tactical_summary(obs: PlayerObservation) -> dict[str, Any]:
 
     return {
         "controlled_stars": controlled_stars,
-        "enemy_home": discovered_enemy_home,
+        **home_fields,
         "enemy_stars": enemy_stars,
         "npc_targets": npc_targets,
         "expansion_candidates": expansion_candidates,
